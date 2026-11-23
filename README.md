@@ -42,7 +42,7 @@ updater ran) shows "Changed outside the launcher".
 
 ## SFxT game data
 
-SFxT Ember plays the Community Fix v1.1 data (the Ember SFxT Patch E1); rooms refuse a member whose gameplay files
+SFxT Ember plays the Community Fix v1.2 data (the Ember SFxT Patch E2, from Beta 14; E1 was v1.1); rooms refuse a member whose gameplay files
 differ. The mod's package carries `patch/manifest.json`: every data file's path, size and SHA-256, and what Steam
 and Community patch 1.2 have there instead. The catalog's `edition` block points the launcher at it.
 

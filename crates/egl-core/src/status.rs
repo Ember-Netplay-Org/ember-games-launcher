@@ -106,7 +106,14 @@ pub fn scan(catalog: &Catalog, state: &State, data: &Path) -> Vec<GameStatus> {
                 short: g.short.clone(),
                 mod_name: g.module.name.clone(),
                 blurb: g.module.blurb.clone(),
-                edition: g.module.edition.as_ref().map(|e| e.label.clone()),
+                edition: g.module.edition.as_ref().map(|e| {
+                    // The installed mod's manifest names its target; the catalog's label only stands in.
+                    installed
+                        .as_ref()
+                        .and_then(|m| crate::edition::Manifest::load(&m.dir.join(&e.manifest)).ok())
+                        .and_then(|m| m.target_label())
+                        .unwrap_or_else(|| e.label.clone())
+                }),
                 mod_dir: found.as_ref().map(|f| crate::launch::mod_dir(data, g, f)),
                 version_label,
                 steam_entry: steam_root.is_some_and(|r| crate::shortcuts::present(r, &g.module.name)),

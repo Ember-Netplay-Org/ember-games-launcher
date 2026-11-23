@@ -128,7 +128,7 @@
         },
         "edition": {
           "manifest": "patch/manifest.json",
-          "label": "Community Fix v1.1 data (Ember SFxT Patch E1)",
+          "label": "Community Fix v1.2 data (Ember SFxT Patch E2)",
           "dropInFolders": [
             "SFxT Ember"
           ]

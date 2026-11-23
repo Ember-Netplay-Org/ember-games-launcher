@@ -90,7 +90,7 @@ function renderDetail() {
   if (g.installed) rows.push(row("Mod folder", g.installed.dir + (g.installed.adopted ? " (taken over)" : ""), "Open", 'data-folder="mod"'));
   if (g.installed && g.existing.length) rows.push(row("Other copies", g.existing.map((c) => c.dir).join(" · ")));
   if (g.installed) rows.push(row("Steam entry", g.steamEntry ? `Added as "${g.modName}"` : "Not added", g.steamEntry ? "Remove" : "Add", g.steamEntry ? 'data-do="unsteam"' : 'data-do="steam"'));
-  if (g.edition && g.game) rows.push(row("Game data", g.edition, "Check", 'data-do="data"'));
+  if (g.edition && g.game) rows.push(row("Game data needed", g.edition, "Check", 'data-do="data"'));
   rows.push(row("Runs with", ov.platform === "linux" ? "Proton, in the game's own prefix" : "Windows, direct"));
 
   let note = "";
