@@ -688,8 +688,16 @@ function move(dir) {
   const a = cur.getBoundingClientRect();
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best = null, bestScore = Infinity;
+  const sideways = dir === "left" || dir === "right";
+  const inNav = !!cur.closest("nav");
+  const col = cur.closest("aside, #detail");
   for (const b of items) {
     if (b === cur) continue;
+    // Left/right stays out of the tab bar: from a game card it otherwise beats the buttons beside it.
+    // The tabs are reached with LB/RB or up.
+    if (sideways && !inNav && b.closest("nav")) continue;
+    // Up/down stays in its column (game list or details); left/right crosses between them.
+    if (!sideways && col && b.closest("aside, #detail") && b.closest("aside, #detail") !== col) continue;
     const r = b.getBoundingClientRect();
     const bx = r.left + r.width / 2, by = r.top + r.height / 2;
     const dx = bx - ax, dy = by - ay;
@@ -698,6 +706,10 @@ function move(dir) {
     const side = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx);
     const score = main + side * 2;
     if (score < bestScore) { bestScore = score; best = b; }
+  }
+  // Back into the game list: the selected game, not whichever card is level with the button.
+  if (best && dir === "left" && best.classList.contains("game") && !cur.classList.contains("game")) {
+    best = document.querySelector(".game.on") || best;
   }
   if (best) { best.focus(); best.scrollIntoView({ block: "nearest" }); }
 }
