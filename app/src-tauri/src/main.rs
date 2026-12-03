@@ -5,7 +5,7 @@
 
 use egl_core::catalog::Catalog;
 use egl_core::install::{self, Installed, State};
-use egl_core::{edition, existing, launch, logs, package, releases, shortcuts, status, steam};
+use egl_core::{edition, existing, launch, logs, package, pccheck, releases, shortcuts, status, steam};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -574,7 +574,9 @@ struct LogsView {
     folder: PathBuf,
 }
 
-fn game_logs(app: &App, ids: &[String]) -> Vec<(egl_core::catalog::Game, logs::BundleGame, Vec<PathBuf>)> {
+type GameSet = (egl_core::catalog::Game, logs::BundleGame, Vec<PathBuf>, Option<steam::GameInstall>, Option<PathBuf>);
+
+fn game_logs(app: &App, ids: &[String]) -> Vec<GameSet> {
     let catalog = app.catalog.lock().unwrap().clone();
     let state = app.state.lock().unwrap().clone();
     let roots = steam::steam_roots();
@@ -593,7 +595,7 @@ fn game_logs(app: &App, ids: &[String]) -> Vec<(egl_core::catalog::Game, logs::B
                 channel: rec.map(|m| m.channel.clone()),
                 appid: found.as_ref().map(|f| f.appid),
             };
-            (g.clone(), info, files)
+            (g.clone(), info, files, found, dir)
         })
         .collect()
 }
@@ -603,20 +605,58 @@ fn logs_view(app: tauri::State<App>) -> LogsView {
     LogsView {
         outbox: logs::outbox(&app.data),
         sent: logs::sent(&app.data),
-        found: game_logs(&app, &[]).into_iter().map(|(g, _, f)| (g.id, f.len())).collect(),
+        found: game_logs(&app, &[]).into_iter().map(|(g, _, f, _, _)| (g.id, f.len())).collect(),
         folder: logs::logs_dir(&app.data),
     }
 }
 
-/// Zips what is new for the games (all when `ids` is empty).
+/// Zips what is new for the games (all when `ids` is empty), each with a
+/// fresh PC check. The PC's own facts are read once for the bundle.
 #[tauri::command]
-fn make_log_bundle(app: tauri::State<App>, ids: Vec<String>) -> Res<Option<logs::Bundle>> {
+async fn make_log_bundle(app: tauri::State<'_, App>, ids: Vec<String>) -> Res<Option<logs::Bundle>> {
     let sets = game_logs(&app, &ids);
-    let refs: Vec<logs::GameLogs> = sets
-        .iter()
-        .map(|(g, info, files)| logs::GameLogs { game: g, info: info.clone(), files: files.clone() })
-        .collect();
-    logs::make_bundle(&app.data, &refs).map_err(|e| e.to_string())
+    let data = app.data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = pccheck::pc();
+        let refs: Vec<logs::GameLogs> = sets
+            .iter()
+            .map(|(g, info, files, found, dir)| logs::GameLogs {
+                game: g,
+                info: info.clone(),
+                files: files.clone(),
+                pc_check: Some(pccheck::report_with(&base, Some((g, found.as_ref(), dir.as_deref())))),
+            })
+            .collect();
+        logs::make_bundle(&data, &refs).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PcCheckView {
+    findings: Vec<pccheck::Finding>,
+    text: String,
+}
+
+/// The PC check for one game (or the PC alone), to show before anything is sent.
+#[tauri::command]
+async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheckView> {
+    let sets = match &id {
+        Some(id) => game_logs(&app, std::slice::from_ref(id)),
+        None => Vec::new(),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let game = sets.first().map(|(g, _, _, found, dir)| (g, found.as_ref(), dir.as_deref()));
+        let facts = pccheck::with_game(&pccheck::pc(), game);
+        let findings = pccheck::findings(&facts);
+        let text = pccheck::render(&facts, &findings, started.elapsed());
+        PcCheckView { findings, text }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -844,6 +884,7 @@ fn main() {
             remove_from_steam,
             logs_view,
             make_log_bundle,
+            pc_check,
             send_log_bundle,
             open_folder,
             open_release_page,

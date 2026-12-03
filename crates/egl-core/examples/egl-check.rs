@@ -1,6 +1,7 @@
 //! Read-only checks against the real world, for development:
 //!   egl-check releases   newest release per catalog channel, from GitHub
 //!   egl-check scan       which games this PC has, and where their logs are
+//!   egl-check pc [game]  the PC check text (as it goes into a bundle) for this PC and a game
 //!   egl-check unpack     install_zip on a real package (writes only <dest>)
 //!   egl-check identify <game> <dir> [cache]
 //!                        which release a copy is (GitHub, range requests) and how its files compare
@@ -84,6 +85,23 @@ async fn main() {
                     std::process::exit(1);
                 }
             }
+        }
+        Some("pc") => {
+            let id = std::env::args().nth(2);
+            let state = install::State::load(&install::data_dir().join("state.json"));
+            let game = id.as_deref().map(|id| catalog.game(id).expect("unknown game"));
+            let found = game.and_then(|g| status::locate(g, &state, &steam::steam_roots()));
+            let dir = game.and_then(|g| {
+                state
+                    .mods
+                    .get(&g.id)
+                    .map(|m| m.dir.clone())
+                    .or_else(|| found.as_ref().map(|f| egl_core::launch::mod_dir(&install::data_dir(), g, f)))
+            });
+            let started = std::time::Instant::now();
+            let text = egl_core::pccheck::report(game.map(|g| (g, found.as_ref(), dir.as_deref())));
+            println!("{text}");
+            eprintln!("pc check: {} ms", started.elapsed().as_millis());
         }
         Some("scan") => {
             println!("steam roots: {:?}", steam::steam_roots());
@@ -230,7 +248,7 @@ async fn main() {
                         channel: None,
                         appid: found.map(|f| f.appid),
                     };
-                    logs::GameLogs { game: g, info, files }
+                    logs::GameLogs { game: g, info, files, pc_check: None }
                 })
                 .collect();
             match logs::make_bundle(&out, &sets) {

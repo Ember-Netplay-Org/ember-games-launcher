@@ -53,6 +53,9 @@ pub struct Manifest {
     pub created: u64,
     pub games: Vec<BundleGame>,
     pub parts: Vec<Part>,
+    /// Games whose folder in the zip holds a `pc-check.txt` (made fresh, not a log).
+    #[serde(default)]
+    pub pc_check: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,6 +79,8 @@ pub struct Bundle {
     pub sent: bool,
     /// The report code the server gave it, for a sent bundle.
     pub code: Option<String>,
+    /// Whether it holds a PC check.
+    pub pc_check: bool,
 }
 
 const HEAD: usize = 4096;
@@ -299,7 +304,12 @@ pub struct GameLogs<'a> {
     pub game: &'a Game,
     pub info: BundleGame,
     pub files: Vec<PathBuf>,
+    /// The PC check text for this game (crate::pccheck), written as `<game>/pc-check.txt`
+    /// when the game has new logs in the bundle.
+    pub pc_check: Option<String>,
 }
+
+pub const PC_CHECK_FILE: &str = "pc-check.txt";
 
 /// Zips what is new for these games into logs/outbox. Returns None when no
 /// game has anything new. Older outbox bundles for the same games are
@@ -317,12 +327,18 @@ pub fn make_bundle(data: &Path, games: &[GameLogs]) -> Result<Option<Bundle>, In
     let ids: Vec<String> =
         games.iter().filter(|g| parts.iter().any(|(p, _)| p.game == g.game.id)).map(|g| g.game.id.clone()).collect();
     let created = crate::install::now();
+    let checks: Vec<(&str, &str)> = games
+        .iter()
+        .filter(|g| ids.contains(&g.game.id))
+        .filter_map(|g| g.pc_check.as_deref().map(|t| (g.game.id.as_str(), t)))
+        .collect();
     let manifest = Manifest {
         launcher_version: env!("CARGO_PKG_VERSION").into(),
         platform: std::env::consts::OS.into(),
         created,
         games: games.iter().filter(|g| ids.contains(&g.game.id)).map(|g| g.info.clone()).collect(),
         parts: parts.iter().map(|(p, _)| p.clone()).collect(),
+        pc_check: checks.iter().map(|(id, _)| id.to_string()).collect(),
     };
     for old in outbox(data) {
         if old.games.iter().all(|g| ids.contains(g)) {
@@ -341,6 +357,10 @@ pub fn make_bundle(data: &Path, games: &[GameLogs]) -> Result<Option<Bundle>, In
         let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         z.start_file("manifest.json", opt)?;
         z.write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())?;
+        for (id, text) in &checks {
+            z.start_file(format!("{id}/{PC_CHECK_FILE}"), opt)?;
+            z.write_all(redact(text).as_bytes())?;
+        }
         for (p, file) in &parts {
             let bytes = read_range(file, p.from, p.to)?;
             z.start_file(format!("{}/{}", p.game, p.name), opt)?;
@@ -377,6 +397,7 @@ fn read_bundle(path: &Path, sent: bool) -> Result<Bundle, InstallError> {
         parts: m.parts.len(),
         sent,
         code: std::fs::read_to_string(path.with_extension("code")).ok().map(|c| c.trim().to_string()),
+        pc_check: !m.pc_check.is_empty(),
     })
 }
 
@@ -530,7 +551,7 @@ mod tests {
         std::fs::write(&b, "boot\n").unwrap();
         let cat = Catalog::bundled();
         let g = cat.game("usf4").unwrap();
-        let set = |files: Vec<PathBuf>| vec![GameLogs { game: g, info: info("usf4"), files }];
+        let set = |files: Vec<PathBuf>| vec![GameLogs { game: g, info: info("usf4"), files, pc_check: None }];
 
         let first = make_bundle(&data, &set(vec![a.clone(), b.clone()])).unwrap().unwrap();
         assert_eq!(first.parts, 2);
@@ -645,9 +666,12 @@ mod tests {
         let cat = Catalog::bundled();
         let g = cat.game("usf4").unwrap();
         let data = t.path().join("data");
-        let b = make_bundle(&data, &[GameLogs { game: g, info: info("usf4"), files: vec![new.clone(), log] }])
-            .unwrap()
-            .unwrap();
+        let b = make_bundle(
+            &data,
+            &[GameLogs { game: g, info: info("usf4"), files: vec![new.clone(), log], pc_check: None }],
+        )
+        .unwrap()
+        .unwrap();
         let mut z = zip::ZipArchive::new(std::fs::File::open(&b.path).unwrap()).unwrap();
         let mut got = Vec::new();
         z.by_name("usf4/sf4e-crash-2-report.dmp").unwrap().read_to_end(&mut got).unwrap();
@@ -705,7 +729,12 @@ mod tests {
         let cat = Catalog::bundled();
         let b = make_bundle(
             t.path(),
-            &[GameLogs { game: cat.game("usf4").unwrap(), info: info("usf4"), files: vec![f, d] }],
+            &[GameLogs {
+                game: cat.game("usf4").unwrap(),
+                info: info("usf4"),
+                files: vec![f, d],
+                pc_check: Some(crate::pccheck::report(None)),
+            }],
         )
         .unwrap()
         .unwrap();
@@ -715,8 +744,14 @@ mod tests {
         assert!(store.join(format!("{code}.zip")).is_file());
         let record = std::fs::read_to_string(store.join(format!("{code}.json"))).unwrap();
         assert!(record.contains("froze on stage select"));
+        // The PC check rides along in the game's folder and the service takes it.
+        let mut z = zip::ZipArchive::new(std::fs::File::open(store.join(format!("{code}.zip"))).unwrap()).unwrap();
+        let mut pc = String::new();
+        z.by_name("usf4/pc-check.txt").unwrap().read_to_string(&mut pc).unwrap();
+        assert!(pc.contains("SUMMARY"), "{pc}");
         let sent = list(&logs_dir(t.path()).join("sent"), true);
         assert_eq!(sent.len(), 1);
+        assert!(sent[0].pc_check);
         assert_eq!(sent[0].code.as_deref(), Some(code.as_str()));
     }
 
@@ -726,10 +761,12 @@ mod tests {
         let f = t.path().join("x.log");
         std::fs::write(&f, "x").unwrap();
         let cat = Catalog::bundled();
-        let b =
-            make_bundle(t.path(), &[GameLogs { game: cat.game("sfv").unwrap(), info: info("sfv"), files: vec![f] }])
-                .unwrap()
-                .unwrap();
+        let b = make_bundle(
+            t.path(),
+            &[GameLogs { game: cat.game("sfv").unwrap(), info: info("sfv"), files: vec![f], pc_check: None }],
+        )
+        .unwrap()
+        .unwrap();
         let r = upload(&crate::install::client(), None, t.path(), &b.path, "").await;
         assert!(matches!(r, Err(UploadError::NotConfigured)));
         assert!(b.path.exists());

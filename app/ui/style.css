@@ -117,6 +117,7 @@ ol.steps li.now { color: var(--ivory); font-weight: 600; } ol.steps li.now .d { 
 .note.stacked p { margin: 0 0 12px; }
 .note.stacked .buttons { margin-top: 12px; justify-content: flex-start; }
 .notes-box { white-space: pre-wrap; display: block; max-height: 50vh; overflow-y: auto; user-select: text; }
+pre.notes-box { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .game .chip { white-space: normal; }
 .hero > div { min-width: 0; }
