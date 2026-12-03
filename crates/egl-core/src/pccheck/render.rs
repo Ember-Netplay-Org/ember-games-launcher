@@ -83,12 +83,15 @@ pub fn render(f: &Facts, found: &[Finding], took: std::time::Duration) -> String
         kv(&mut s, "RAM + page file", format!("{:.1} GB", f.ram.commit_limit_mb as f64 / 1024.0));
     }
     kv(&mut s, "Page file", opt(&f.ram.pagefile));
-    kv(&mut s, "Power plan", opt(&f.power.plan));
+    if cfg!(windows) || f.power.plan.is_some() {
+        kv(&mut s, "Power plan", opt(&f.power.plan));
+    }
     kv(
         &mut s,
         "Power",
         match (f.power.on_battery, f.power.laptop) {
             (Some(true), _) => "battery",
+            (Some(false), Some(true)) if os.steam_deck => "on the charger",
             (Some(false), Some(true)) => "laptop on the charger",
             (Some(false), _) => "mains",
             _ => "?",
@@ -130,7 +133,9 @@ pub fn render(f: &Facts, found: &[Finding], took: std::time::Duration) -> String
         if let Some(c) = &m.scaling {
             kv(&mut s, "  Scaling", c);
         }
-        kv(&mut s, "  HDR", yes(m.hdr));
+        if cfg!(windows) || m.hdr.is_some() {
+            kv(&mut s, "  HDR", yes(m.hdr));
+        }
         if let Some(p) = m.scale_percent {
             kv(&mut s, "  Windows scaling", format!("{p}%"));
         }

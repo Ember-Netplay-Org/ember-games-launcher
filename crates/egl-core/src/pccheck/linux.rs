@@ -1,7 +1,7 @@
 //! Linux and Steam Deck: what /proc and /sys say. The game itself runs in
 //! Proton; its own facts (config.ini, Ember settings) come from the prefix.
 
-use super::{Cpu, Facts, Gpu, Os};
+use super::{Cpu, Facts, Gpu, Monitor, Os};
 use std::path::Path;
 
 fn read(p: impl AsRef<Path>) -> Option<String> {
@@ -99,14 +99,20 @@ pub fn collect() -> Facts {
             let n = c.file_name().to_string_lossy().into_owned();
             n.starts_with(&format!("{name}-")) && read(c.path().join("status")).as_deref() == Some("connected")
         });
+        let id = device.trim_start_matches("0x");
         f.gpus.push(Gpu {
-            name: format!("{vendor_name} {}", device.trim_start_matches("0x")),
+            name: if f.os.steam_deck && vendor_name == "AMD" {
+                format!("Steam Deck graphics ({id})")
+            } else {
+                format!("{vendor_name} {id}")
+            },
             vendor: vendor_name.into(),
             driver: format!("{driver}{}", version.map(|v| format!(" {v}")).unwrap_or_default()),
             has_screen: Some(has_screen),
             ..Default::default()
         });
     }
+    f.monitors = monitors();
     // Network: the interface of the default route.
     let route = read("/proc/net/route").unwrap_or_default();
     if let Some(iface) = route
@@ -135,4 +141,108 @@ pub fn collect() -> Facts {
             read(sys.join("speed")).and_then(|s| s.parse::<i64>().ok()).filter(|s| *s > 0).map(|s| s as u64);
     }
     f
+}
+
+/// Connected screens from DRM: EDID name and maker code, preferred mode, connection.
+fn monitors() -> Vec<Monitor> {
+    let mut out: Vec<(String, Monitor)> = Vec::new();
+    for c in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let n = c.file_name().to_string_lossy().into_owned();
+        let Some((_, port)) = n.split_once('-') else { continue };
+        if read(c.path().join("status")).as_deref() != Some("connected") {
+            continue;
+        }
+        let edid = std::fs::read(c.path().join("edid")).unwrap_or_default();
+        let mut m = parse_edid(&edid).unwrap_or_default();
+        let kind = port.rsplit_once('-').map(|(k, _)| k).unwrap_or(port);
+        m.connection = Some(
+            match kind {
+                "eDP" | "LVDS" | "DSI" => "built-in screen",
+                k if k.starts_with("DP") => "DisplayPort",
+                k if k.starts_with("HDMI") => "HDMI",
+                k if k.starts_with("DVI") => "DVI",
+                k => k,
+            }
+            .into(),
+        );
+        if m.name.is_empty() {
+            m.name = port.to_string();
+        }
+        // A portrait panel turned sideways (the Steam Deck LCD): show it as the player sees it.
+        if m.connection.as_deref() == Some("built-in screen") && m.height > m.width {
+            (m.width, m.height) = (m.height, m.width);
+            m.scaling = Some("portrait panel, turned".into());
+        }
+        out.push((n, m));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut v: Vec<Monitor> = out.into_iter().map(|(_, m)| m).collect();
+    // The built-in screen counts as the main one, else the first.
+    let main = v.iter().position(|m| m.connection.as_deref() == Some("built-in screen")).unwrap_or(0);
+    if let Some(m) = v.get_mut(main) {
+        m.primary = true;
+    }
+    v
+}
+
+/// Name, maker/product code (never the serial) and the preferred mode of an EDID block.
+pub fn parse_edid(e: &[u8]) -> Option<Monitor> {
+    if e.len() < 128 || e[..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
+        return None;
+    }
+    let maker = u16::from_be_bytes([e[8], e[9]]);
+    let letter = |s: u16| char::from(b'A' - 1 + (s & 0x1F) as u8);
+    let code = format!(
+        "{}{}{} 0x{:04X}",
+        letter(maker >> 10),
+        letter(maker >> 5),
+        letter(maker),
+        u16::from_le_bytes([e[10], e[11]])
+    );
+    let mut m = Monitor { code: Some(code), ..Default::default() };
+    for d in e[54..126].chunks(18) {
+        let clock = u16::from_le_bytes([d[0], d[1]]) as f64 * 10_000.0;
+        if clock > 0.0 {
+            if m.width == 0 {
+                let ha = d[2] as u32 | ((d[4] as u32 >> 4) << 8);
+                let hb = d[3] as u32 | ((d[4] as u32 & 0xF) << 8);
+                let va = d[5] as u32 | ((d[7] as u32 >> 4) << 8);
+                let vb = d[6] as u32 | ((d[7] as u32 & 0xF) << 8);
+                if ha > 0 && va > 0 {
+                    m.width = ha;
+                    m.height = va;
+                    m.hz = clock / ((ha + hb) as f64 * (va + vb) as f64);
+                }
+            }
+        } else if d[3] == 0xFC {
+            m.name = String::from_utf8_lossy(&d[5..18]).trim_end_matches(['\n', ' ', '\0']).trim().to_string();
+        }
+    }
+    Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edid_name_code_and_mode() {
+        // 1920x1080 @ 60 Hz: 148.5 MHz, 2200 x 1125 total.
+        let mut e = vec![0u8; 128];
+        e[..8].copy_from_slice(&[0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0]);
+        e[8..10].copy_from_slice(&[0x4C, 0x2D]); // SAM
+        e[10..12].copy_from_slice(&0x71ACu16.to_le_bytes());
+        e[12..16].copy_from_slice(&[1, 2, 3, 4]); // serial, never shown
+        e[54..72].copy_from_slice(&[0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        e[72..90].copy_from_slice(&[
+            0, 0, 0, 0xFC, 0, b'T', b'E', b'S', b'T', b' ', b'M', b'O', b'N', b'\n', b' ', b' ', b' ', b' ',
+        ]);
+        let m = parse_edid(&e).unwrap();
+        assert_eq!(
+            (m.width, m.height, m.name.as_str(), m.code.as_deref()),
+            (1920, 1080, "TEST MON", Some("SAM 0x71AC"))
+        );
+        assert!((m.hz - 60.0).abs() < 0.01, "{}", m.hz);
+        assert!(parse_edid(&e[..100]).is_none());
+    }
 }
