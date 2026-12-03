@@ -302,7 +302,11 @@ fn game_facts(
         let steam = crate::steam::steam_roots();
         g.launch_options = files::launch_options(&steam, i.appid);
         if !cfg!(windows) {
-            g.proton = files::proton_for(&steam, i.appid);
+            let last = files::proton_last_run(&i.dir, i.appid).map(|v| format!("Proton {v} last ran the game"));
+            g.proton = match (files::proton_for(&steam, i.appid), last) {
+                (Some(p), Some(l)) => Some(format!("{p}; {l}")),
+                (p, l) => p.or(l),
+            };
         }
     }
     if let Some(m) = mod_dir.filter(|m| m.is_dir()) {

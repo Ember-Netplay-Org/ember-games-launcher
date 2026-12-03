@@ -52,7 +52,7 @@ fn system(f: &Facts, o: &mut Out) {
             "Plug in the charger: on battery Windows slows the processor and graphics, and frames come late.",
         );
     } else if p.on_battery == Some(false) && p.laptop == Some(true) {
-        o.ok("Power", "Laptop on the charger.");
+        o.ok("Power", if f.os.steam_deck { "Steam Deck on the charger." } else { "Laptop on the charger." });
     }
     if p.battery_saver == Some(true) {
         o.problem("Power", "Battery saver is on.", "Turn it off while playing (Settings > System > Power & battery).");
@@ -211,7 +211,11 @@ fn security_and_network(f: &Facts, o: &mut Out) {
         Some("Wi-Fi") => o.problem(
             "Network",
             format!("You are on Wi-Fi{}.", n.wifi_band.as_deref().map(|b| format!(" ({b})")).unwrap_or_default()),
-            "Use an Ethernet cable to the router: Wi-Fi lag spikes show up as teleports and stutter.",
+            if f.os.steam_deck {
+                "For online matches use a USB-C dock or adapter with Ethernet: Wi-Fi lag spikes show up as teleports and stutter."
+            } else {
+                "Use an Ethernet cable to the router: Wi-Fi lag spikes show up as teleports and stutter."
+            },
         ),
         Some("VPN") => o.check(
             "Network",

@@ -185,6 +185,13 @@ pub fn proton_for(steam: &[PathBuf], appid: u32) -> Option<String> {
     })
 }
 
+/// The Proton that last ran the game's prefix (`compatdata/<appid>/version`, e.g. 11.0-100).
+pub fn proton_last_run(game_dir: &Path, appid: u32) -> Option<String> {
+    let lib = game_dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "steamapps"))?;
+    let v = std::fs::read_to_string(lib.join("compatdata").join(appid.to_string()).join("version")).ok()?;
+    Some(v.trim().to_string()).filter(|v| !v.is_empty() && v.len() < 40)
+}
+
 pub fn proton_in(text: &str, appid: u32) -> Option<String> {
     let root = crate::vdf::parse_text(text).ok()?;
     let map = root.path(&["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"])?;
