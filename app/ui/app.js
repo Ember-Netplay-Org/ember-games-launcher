@@ -429,6 +429,7 @@ async function renderLogs() {
   const counts = Object.fromEntries(v.found);
   $("#logs-games").innerHTML = ov.games.map((g) => `<div class="card"><span class="nm">${esc(g.name)}</span>
     <span class="muted">${counts[g.id] ? counts[g.id] + " log file" + (counts[g.id] === 1 ? "" : "s") : "No logs yet"}</span>
+    <button class="btn small" data-pccheck="${esc(g.id)}">PC check</button>
     <button class="btn small" data-bundle="${esc(g.id)}" ${counts[g.id] ? "" : "disabled"}>Zip new logs</button></div>`).join("");
   const line = (b) => `<div class="row"><span class="k">${esc(b.games.join(", "))}</span>
     <span class="v">${esc(b.file)} · ${b.parts} file${b.parts === 1 ? "" : "s"} · ${(b.size / 1024).toFixed(0)} KB</span>
@@ -447,6 +448,25 @@ async function bundle(ids) {
   if ($("#view-logs").classList.contains("on")) renderLogs();
 }
 
+// PC check: what is found on this PC for a game, shown in full before anything is sent.
+async function pcCheck(id) {
+  openDialog(`<span class="eyebrow">PC check</span><h1>Checking this PC…</h1><div class="rule"></div>`);
+  let v;
+  try { v = await invoke("pc_check", { id }); } catch (e) { closeDialog(); return toast(errText(e)); }
+  const tag = { Problem: "Problem", Check: "Check", Ok: "OK" };
+  const items = v.findings.filter((f) => f.level !== "Ok");
+  const list = items.length ? items.map((f) => `<div class="note ${f.level === "Problem" ? "err" : "warn"} stacked">
+      <p><b>${tag[f.level]}</b> · ${esc(f.area)}: ${esc(f.text)}</p>${f.fix ? `<p class="muted">${esc(f.fix)}</p>` : ""}</div>`).join("")
+    : `<div class="note">Nothing to fix was found.</div>`;
+  openDialog(`
+    <span class="eyebrow">PC check</span>
+    <h1>${items.length ? items.length + " thing" + (items.length === 1 ? "" : "s") + " to look at" : "All clear"}</h1><div class="rule"></div>
+    ${list}
+    <details><summary class="muted">Everything it read (this text goes with your logs)</summary><pre class="notes-box">${esc(v.text)}</pre></details>
+    <div class="buttons"><button class="btn" data-copy="${esc(v.text)}">Copy</button>
+    <button class="btn primary" data-primary data-close>Done</button></div>`);
+}
+
 // Send asks first: what goes, an optional note, and who reads it. Then it shows the report code.
 function send(file) {
   const b = (logsView.outbox || []).find((x) => x.file === file);
@@ -455,7 +475,8 @@ function send(file) {
     <span class="eyebrow">Send logs</span>
     <h1>Send to the Ember developers</h1><div class="rule"></div>
     <div class="rows"><div class="row"><span class="k">Games</span><span class="v">${esc(b.games.join(", "))}</span></div>
-    <div class="row"><span class="k">Files</span><span class="v">${b.parts} file${b.parts === 1 ? "" : "s"} · ${(b.size / 1024).toFixed(0)} KB</span></div></div>
+    <div class="row"><span class="k">Files</span><span class="v">${b.parts} file${b.parts === 1 ? "" : "s"} · ${(b.size / 1024).toFixed(0)} KB</span></div>
+    ${b.pcCheck ? `<div class="row"><span class="k">PC check</span><span class="v">included: PC, monitors, game settings (no names or addresses)</span></div>` : ""}</div>
     <label class="field"><span>What went wrong? (optional)</span>
     <textarea id="send-note" maxlength="1000" rows="4" placeholder="For example: the game froze on stage select after a rematch."></textarea></label>
     <div class="muted">Your account name is taken out of file paths. Logs are kept 90 days and read only by the Ember developers.</div>
@@ -544,6 +565,7 @@ document.addEventListener("click", async (ev) => {
   if (d.folderGlobal) return invoke("open_folder", { kind: d.folderGlobal }).catch((e) => toast(errText(e)));
   if (d.page) return invoke("open_release_page", { url: d.page }).catch((e) => toast(errText(e)));
   if (d.bundle) { closeDialog(); return bundle([d.bundle]); }
+  if (d.pccheck) return pcCheck(d.pccheck);
   if (d.send) return send(d.send);
   if (d.sendyes) return sendNow(d.sendyes);
   if (d.copy) return navigator.clipboard.writeText(d.copy).then(() => toast("Copied."), () => toast("Copy failed; select the code instead."));

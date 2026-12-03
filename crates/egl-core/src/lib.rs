@@ -7,6 +7,7 @@ pub mod install;
 pub mod launch;
 pub mod logs;
 pub mod package;
+pub mod pccheck;
 pub mod releases;
 pub mod shortcuts;
 pub mod status;

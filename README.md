@@ -10,6 +10,8 @@ One app for the Ember netplay mods on Windows and Linux (Steam Deck included):
 - adds a mod to Steam as its own entry, with its artwork, so it starts from Big Picture and Game Mode;
 - starts the mod through the mod's own launcher;
 - zips the mods' logs per game or for all games, with only what is new since the last bundle that was sent.
+- checks the PC for the known causes of lag, a stretched picture, crashes and connection trouble, and adds that
+  PC check to every log bundle (docs/PC_CHECK.md);
 
 It sits on top of each mod: the mods keep their own launchers and updaters.
 
@@ -98,6 +100,7 @@ crates/egl-core              all the logic, tested without a window
   launch.rs                  starting, Linux wrapper and launch options
   shortcuts.rs               Steam entries and artwork
   logs.rs                    log bundles and the sent ledger
+  pccheck/                   PC check: facts per OS, rules, the text report
   edition.rs                 SFxT game data: version check, patch from a pack, rollback
   examples/egl-check.rs      read-only checks against GitHub and this PC
 app/src-tauri                Tauri 2 shell (commands only)

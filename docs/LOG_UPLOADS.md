@@ -51,6 +51,8 @@ does now.
   (SF4 Ember's 30-40 MB heap dumps, UMVC3's) never go in. `dumps` is a field of its own because launchers before it
   read every listed file as text.
 - The server stores no IP address; the rate limit keeps hashed IPs in memory only.
+- Each game folder in a bundle also holds a fresh `pc-check.txt` (docs/PC_CHECK.md): PC, monitor, game and
+  Ember settings, no names, serials or addresses. The Send dialog says so, and the Logs page shows it in full first.
 - Nothing is sent without pressing Send. There is no automatic upload.
 
 ## Build and run
