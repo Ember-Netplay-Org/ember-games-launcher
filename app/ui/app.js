@@ -725,11 +725,19 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Gamepad: A=0 B=1 Y=3 LB=4 RB=5 D-pad 12-15, left stick with repeat.
+// The pad drives the launcher only while its window has focus: the browser keeps reporting the pad
+// to a window behind the game. What is held when focus comes back waits for its release.
 const pad = { held: {}, next: 0 };
 function pollPads(t) {
+  const active = document.hasFocus() && !document.hidden;
   for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!gp) continue;
     const press = (i) => gp.buttons[i] && gp.buttons[i].pressed;
+    if (!active) {
+      for (let i = 0; i < gp.buttons.length; i++) pad.held[i] = press(i);
+      pad.dir = "away";
+      continue;
+    }
     const edge = (i, fn) => { const p = press(i); if (p && !pad.held[i]) fn(); pad.held[i] = p; };
     edge(0, () => document.activeElement && document.activeElement.click());
     edge(1, back);
@@ -738,6 +746,7 @@ function pollPads(t) {
     edge(5, () => cycleTab(1));
     const x = gp.axes[0] || 0, y = gp.axes[1] || 0;
     const dir = press(12) || y < -0.6 ? "up" : press(13) || y > 0.6 ? "down" : press(14) || x < -0.6 ? "left" : press(15) || x > 0.6 ? "right" : null;
+    if (pad.dir === "away" && dir) continue;  // still held from the game: wait for neutral
     if (dir && (dir !== pad.dir || t >= pad.next)) { move(dir); pad.next = t + (dir === pad.dir ? 120 : 380); }
     pad.dir = dir;
   }
