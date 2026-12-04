@@ -316,7 +316,7 @@ function options(id) {
       ${g.game ? `<button class="btn" data-folder="game">Open game folder</button>` : ""}
       <button class="btn" data-do-dialog="find">Change game folder</button>
       ${g.installed ? `<button class="btn" data-bundle="${esc(id)}">Zip new logs</button>` : ""}
-      ${g.installed && !g.installed.adopted ? `<button class="btn" data-back="${esc(id)}">Previous version…</button>` : ""}
+      ${g.installed ? `<button class="btn" data-back="${esc(id)}">Previous version…</button>` : ""}
       ${g.installed && id === "usf4" ? `<button class="btn" data-ecfg-open="${esc(id)}">Ember settings…</button>` : ""}
       ${g.installed ? `<button class="btn ghost" data-uninstall="${esc(id)}">${g.installed.adopted ? "Stop managing" : "Uninstall mod"}</button>` : ""}
     </div>
