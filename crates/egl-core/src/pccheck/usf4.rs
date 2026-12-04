@@ -49,11 +49,8 @@ pub fn collect(install: Option<&GameInstall>, unreadable: &mut Vec<String>) -> U
             Err(e) => unreadable.push(format!("config.ini: {e}")),
         }
     }
-    let data = |sub: &str| {
-        let src = LogSource { dir: format!("{{appdata}}/{sub}"), files: Vec::new(), dumps: Vec::new() };
-        crate::logs::source_dir(&src, None, install)
-    };
-    if let Some(sj) = data("sf4e").map(|d| d.join("settings.json")) {
+    let data = |sub: &str| appdata(sub, install);
+    if let Some(sj) = ember_settings_path(install) {
         if let Ok(text) = std::fs::read_to_string(&sj) {
             match serde_json::from_str::<serde_json::Value>(&text) {
                 Ok(v) => f.ember = ember_settings(&v),
@@ -77,8 +74,18 @@ pub fn collect(install: Option<&GameInstall>, unreadable: &mut Vec<String>) -> U
     f
 }
 
+fn appdata(sub: &str, install: Option<&GameInstall>) -> Option<PathBuf> {
+    let src = LogSource { dir: format!("{{appdata}}/{sub}"), files: Vec::new(), dumps: Vec::new() };
+    crate::logs::source_dir(&src, None, install)
+}
+
+/// SF4 Ember's own settings file.
+pub(crate) fn ember_settings_path(install: Option<&GameInstall>) -> Option<PathBuf> {
+    appdata("sf4e", install).map(|d| d.join("settings.json")).filter(|p| p.is_file())
+}
+
 /// config.ini copies the game may use, the one it reads first.
-fn config_paths(install: Option<&GameInstall>) -> Vec<PathBuf> {
+pub(crate) fn config_paths(install: Option<&GameInstall>) -> Vec<PathBuf> {
     const REL: &str = "CAPCOM/SUPERSTREETFIGHTERIV/config.ini";
     let mut c: Vec<PathBuf> = Vec::new();
     if cfg!(windows) {

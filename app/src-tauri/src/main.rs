@@ -638,6 +638,8 @@ async fn make_log_bundle(app: tauri::State<'_, App>, ids: Vec<String>) -> Res<Op
 struct PcCheckView {
     findings: Vec<pccheck::Finding>,
     text: String,
+    /// Changes the launcher made for this game (or the PC) that can be undone.
+    undo: Vec<pccheck::fix::Applied>,
 }
 
 /// The PC check for one game (or the PC alone), to show before anything is sent.
@@ -647,16 +649,59 @@ async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheck
         Some(id) => game_logs(&app, std::slice::from_ref(id)),
         None => Vec::new(),
     };
+    let data = app.data.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let game = sets.first().map(|(g, _, _, found, dir)| (g, found.as_ref(), dir.as_deref()));
         let facts = pccheck::with_game(&pccheck::pc(), game);
         let findings = pccheck::findings(&facts);
         let text = pccheck::render(&facts, &findings, started.elapsed());
-        PcCheckView { findings, text }
+        let undo = pccheck::fix::applied(&data).into_iter().filter(|a| a.game.is_none() || a.game == id).collect();
+        PcCheckView { findings, text, undo }
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// The running games a fix for `id` must wait for: that game only (mod launchers share file names).
+fn running_for(app: &App, id: Option<&str>) -> Vec<String> {
+    let name = id.and_then(|id| app.game(id).ok()).map(|g| g.name.clone());
+    games_running(app).into_iter().filter(|n| name.as_ref().is_none_or(|x| x == n)).collect()
+}
+
+/// A PC check fix button. Settings files only with the game closed: it rewrites them when it closes.
+#[tauri::command]
+async fn pc_fix(app: tauri::State<'_, App>, id: Option<String>, fix: String) -> Res<String> {
+    if pccheck::fix::needs_game_closed(&fix) {
+        let running = running_for(&app, id.as_deref());
+        if !running.is_empty() {
+            return Err(format!(
+                "Close {} first: the game writes its settings when it closes, over this change.",
+                running.join(", ")
+            ));
+        }
+    }
+    let sets = match &id {
+        Some(id) => game_logs(&app, std::slice::from_ref(id)),
+        None => Vec::new(),
+    };
+    let data = app.data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let game = sets.first().map(|(g, _, _, found, dir)| (g, found.as_ref(), dir.as_deref()));
+        pccheck::fix::apply(&fix, game, &data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Puts back what a fix button changed.
+#[tauri::command]
+fn pc_undo(app: tauri::State<App>, id: Option<String>, fix: String) -> Res<String> {
+    let running = running_for(&app, id.as_deref());
+    if pccheck::fix::needs_game_closed(&fix) && !running.is_empty() {
+        return Err(format!("Close {} first.", running.join(", ")));
+    }
+    pccheck::fix::undo(&fix, id.as_deref(), &app.data)
 }
 
 #[tauri::command]
@@ -885,6 +930,8 @@ fn main() {
             logs_view,
             make_log_bundle,
             pc_check,
+            pc_fix,
+            pc_undo,
             send_log_bundle,
             open_folder,
             open_release_page,

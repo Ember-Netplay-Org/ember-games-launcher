@@ -2,6 +2,7 @@
 //!   egl-check releases   newest release per catalog channel, from GitHub
 //!   egl-check scan       which games this PC has, and where their logs are
 //!   egl-check pc [game]  the PC check text (as it goes into a bundle) for this PC and a game
+//!   egl-check pc-fix <game> <fix> / pc-undo <game> <fix> / pc-fixes   the PC check's fix buttons
 //!   egl-check unpack     install_zip on a real package (writes only <dest>)
 //!   egl-check identify <game> <dir> [cache]
 //!                        which release a copy is (GitHub, range requests) and how its files compare
@@ -86,7 +87,7 @@ async fn main() {
                 }
             }
         }
-        Some("pc") => {
+        Some(cmd @ ("pc" | "pc-fix" | "pc-undo" | "pc-fixes")) => {
             let id = std::env::args().nth(2);
             let state = install::State::load(&install::data_dir().join("state.json"));
             let game = id.as_deref().map(|id| catalog.game(id).expect("unknown game"));
@@ -98,10 +99,27 @@ async fn main() {
                     .map(|m| m.dir.clone())
                     .or_else(|| found.as_ref().map(|f| egl_core::launch::mod_dir(&install::data_dir(), g, f)))
             });
-            let started = std::time::Instant::now();
-            let text = egl_core::pccheck::report(game.map(|g| (g, found.as_ref(), dir.as_deref())));
-            println!("{text}");
-            eprintln!("pc check: {} ms", started.elapsed().as_millis());
+            let gref = game.map(|g| (g, found.as_ref(), dir.as_deref()));
+            let data = install::data_dir();
+            let fix = std::env::args().nth(3).unwrap_or_default();
+            match cmd {
+                "pc-fix" => println!("{:?}", egl_core::pccheck::fix::apply(&fix, gref, &data)),
+                "pc-undo" => println!("{:?}", egl_core::pccheck::fix::undo(&fix, id.as_deref(), &data)),
+                "pc-fixes" => {
+                    let facts = egl_core::pccheck::with_game(&egl_core::pccheck::pc(), gref);
+                    for f in egl_core::pccheck::findings(&facts).into_iter().filter(|f| f.action.is_some()) {
+                        println!("{:<22} {}", f.action.unwrap(), f.text);
+                    }
+                    for a in egl_core::pccheck::fix::applied(&data) {
+                        println!("undo: {} ({}) {}", a.id, a.game.unwrap_or_default(), a.label);
+                    }
+                }
+                _ => {
+                    let started = std::time::Instant::now();
+                    println!("{}", egl_core::pccheck::report(gref));
+                    eprintln!("pc check: {} ms", started.elapsed().as_millis());
+                }
+            }
         }
         Some("scan") => {
             println!("steam roots: {:?}", steam::steam_roots());

@@ -455,16 +455,39 @@ async function pcCheck(id) {
   try { v = await invoke("pc_check", { id }); } catch (e) { closeDialog(); return toast(errText(e)); }
   const tag = { Problem: "Problem", Check: "Check", Ok: "OK" };
   const items = v.findings.filter((f) => f.level !== "Ok");
+  const game = id ? ` data-pcgame="${esc(id)}"` : "";
+  const fixBtn = (f) => f.action
+    ? `<div class="buttons"><button class="btn small" data-pcfix="${esc(f.action)}"${game}>${f.action === "check-files" ? "Check files" : "Fix"}</button></div>` : "";
   const list = items.length ? items.map((f) => `<div class="note ${f.level === "Problem" ? "err" : "warn"} stacked">
-      <p><b>${tag[f.level]}</b> · ${esc(f.area)}: ${esc(f.text)}</p>${f.fix ? `<p class="muted">${esc(f.fix)}</p>` : ""}</div>`).join("")
+      <p><b>${tag[f.level]}</b> · ${esc(f.area)}: ${esc(f.text)}</p>${f.fix ? `<p class="muted">${esc(f.fix)}</p>` : ""}${fixBtn(f)}</div>`).join("")
     : `<div class="note">Nothing to fix was found.</div>`;
+  const fixable = items.filter((f) => f.action && f.action !== "check-files");
+  const undo = (v.undo || []).length ? `<span class="eyebrow">Changed by the launcher</span><div class="rows">${v.undo.map((a) => `
+      <div class="row"><span class="v">${esc(a.label)}</span><button class="btn small" data-pcundo="${esc(a.id)}"${game}>Undo</button></div>`).join("")}</div>` : "";
   openDialog(`
     <span class="eyebrow">PC check</span>
     <h1>${items.length ? items.length + " thing" + (items.length === 1 ? "" : "s") + " to look at" : "All clear"}</h1><div class="rule"></div>
     ${list}
+    ${undo}
     <details><summary class="muted">Everything it read (this text goes with your logs)</summary><pre class="notes-box">${esc(v.text)}</pre></details>
     <div class="buttons"><button class="btn" data-copy="${esc(v.text)}">Copy</button>
+    ${fixable.length > 1 ? `<button class="btn" data-pcfixall="${esc(fixable.map((f) => f.action).join("|"))}"${game}>Fix all ${fixable.length}</button>` : ""}
     <button class="btn primary" data-primary data-close>Done</button></div>`);
+}
+
+// Fix buttons: each change is made by the launcher and can be undone from the same dialog.
+async function pcFix(id, fixes) {
+  const done = [], failed = [];
+  for (const fix of fixes) {
+    try { done.push(await invoke("pc_fix", { id, fix })); } catch (e) { failed.push(errText(e)); }
+  }
+  toast([...done, ...failed].join(" ") || "Nothing to change.");
+  await pcCheck(id);
+}
+
+async function pcUndo(id, fix) {
+  try { toast(await invoke("pc_undo", { id, fix })); } catch (e) { toast(errText(e)); }
+  await pcCheck(id);
 }
 
 // Send asks first: what goes, an optional note, and who reads it. Then it shows the report code.
@@ -566,6 +589,10 @@ document.addEventListener("click", async (ev) => {
   if (d.page) return invoke("open_release_page", { url: d.page }).catch((e) => toast(errText(e)));
   if (d.bundle) { closeDialog(); return bundle([d.bundle]); }
   if (d.pccheck) return pcCheck(d.pccheck);
+  if (d.pcfix === "check-files") { closeDialog(); return checkFiles(d.pcgame); }
+  if (d.pcfix) return pcFix(d.pcgame || null, [d.pcfix]);
+  if (d.pcfixall) return pcFix(d.pcgame || null, d.pcfixall.split("|"));
+  if (d.pcundo) return pcUndo(d.pcgame || null, d.pcundo);
   if (d.send) return send(d.send);
   if (d.sendyes) return sendNow(d.sendyes);
   if (d.copy) return navigator.clipboard.writeText(d.copy).then(() => toast("Copied."), () => toast("Copy failed; select the code instead."));
