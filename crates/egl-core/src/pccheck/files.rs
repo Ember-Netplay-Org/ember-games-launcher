@@ -30,6 +30,30 @@ static HOOK: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Hook DLLs the check knows by a text inside them: (marker, what it is, level). `None` = wanted,
+/// listed without a finding or a Fix.
+const KNOWN: [(&str, &str, Option<Level>); 3] = [
+    ("USF4_Round_BGM.log", "Tom's Round BGM mod: round 2 and 3 music (EX More Stuff puts it in)", None),
+    (
+        "the benchmark's own numbers",
+        "EX More Stuff's benchmark helper, left from a test; it only belongs there while a test runs",
+        Some(Level::Check),
+    ),
+    (
+        "ember_d3d9_proxy.log",
+        "an Ember test build's drawing proxy (sends the game through DXVK); no SF4 Ember release has it",
+        Some(Level::Check),
+    ),
+];
+
+/// What a hook DLL is, from a marker in its first 4 MB.
+fn known(path: &Path) -> Option<(&'static str, Option<Level>)> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    std::fs::File::open(path).ok()?.take(4 << 20).read_to_end(&mut b).ok()?;
+    KNOWN.iter().find(|(m, _, _)| b.windows(m.len()).any(|w| w == m.as_bytes())).map(|&(_, note, level)| (note, level))
+}
+
 /// The machine and characteristics fields of a PE file's header.
 fn pe_header(path: &Path) -> Option<(u16, u16)> {
     use std::io::{Read, Seek, SeekFrom};
@@ -92,6 +116,8 @@ pub fn extra_files(dir: &Path, exe_name: &str) -> Vec<ExtraFile> {
                 note: "64-bit file beside a 32-bit game".into(),
                 severity: Some(Level::Problem),
             });
+        } else if let Some((note, severity)) = HOOK.is_match(&name).then(|| known(&e.path())).flatten() {
+            out.push(ExtraFile { name, size, note: note.into(), severity });
         } else if HOOK.is_match(&name) {
             let note = if lower.starts_with("dxvk") {
                 "DXVK (Vulkan drawing)"
@@ -234,6 +260,26 @@ mod tests {
         assert_eq!(large_address_aware(&t.path().join("SSFIV.exe")), Some(false));
         std::fs::write(t.path().join("SSFIV.exe"), pe(IMAGE_FILE_MACHINE_I386, 0x0122)).unwrap();
         assert_eq!(large_address_aware(&t.path().join("SSFIV.exe")), Some(true));
+    }
+
+    #[test]
+    fn known_hooks_are_named_and_round_bgm_is_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("SSFIV.exe"), pe(IMAGE_FILE_MACHINE_I386, 0)).unwrap();
+        let with = |text: &str| [pe(IMAGE_FILE_MACHINE_I386, 0), b"..\\".to_vec(), text.as_bytes().to_vec()].concat();
+        std::fs::write(t.path().join("dinput8.dll"), with("USF4_Round_BGM.log")).unwrap();
+        std::fs::write(t.path().join("d3d9.dll"), with("ember_d3d9_proxy.log")).unwrap();
+        let x = extra_files(t.path(), "SSFIV.exe");
+        let get = |n: &str| x.iter().find(|f| f.name == n).cloned().unwrap();
+        assert_eq!(get("dinput8.dll").severity, None, "the round music mod gets no Fix");
+        assert!(get("dinput8.dll").note.starts_with("Tom's Round BGM"));
+        assert_eq!(get("d3d9.dll").severity, Some(Level::Check));
+        assert!(get("d3d9.dll").note.contains("Ember test build"));
+        std::fs::write(t.path().join("dinput8.dll"), with("the benchmark's own numbers")).unwrap();
+        let x = extra_files(t.path(), "SSFIV.exe");
+        assert!(x
+            .iter()
+            .any(|f| f.name == "dinput8.dll" && f.severity == Some(Level::Check) && f.note.contains("benchmark")));
     }
 
     #[test]
