@@ -702,10 +702,12 @@ fn new_crashes(app: &App) -> Vec<Crash> {
     let mut out = Vec::new();
     let mut first_look = Vec::new();
     for (g, _, files, _, _) in game_logs(app, &installed) {
-        let Some((_, at)) = logs::newest_dump(&files) else { continue };
-        match app.state.lock().unwrap().crash_seen.get(&g.id) {
-            None => first_look.push((g.id.clone(), at)),
-            Some(seen) if at > *seen && running_for(app, Some(&g.id)).is_empty() => {
+        let newest = logs::newest_dump(&files).map(|(_, at)| at);
+        let seen = app.state.lock().unwrap().crash_seen.get(&g.id).copied();
+        match (seen, newest) {
+            // No dump yet counts as seen at 0, so the first crash is asked too.
+            (None, _) => first_look.push((g.id.clone(), newest.unwrap_or(0))),
+            (Some(seen), Some(at)) if at > seen && running_for(app, Some(&g.id)).is_empty() => {
                 out.push(Crash { id: g.id.clone(), name: g.name.clone(), at });
             }
             _ => {}
