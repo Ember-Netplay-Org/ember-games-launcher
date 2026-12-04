@@ -11,8 +11,8 @@ players whose launcher or game will not start.
 ## How it reads
 
 Read only, as a normal user: registry, Win32 and COM calls (Windows), `/proc` and `/sys` (Linux). No WMI, no
-PowerShell, no child processes, no administrator, no network traffic. The PC part is read once per bundle; the game
-part per game.
+PowerShell, no child processes, no administrator. The only network traffic is the connection check below. The PC
+part is read once per bundle; the game part per game.
 
 | Area | Facts | Source |
 |---|---|---|
@@ -28,6 +28,20 @@ part per game.
 | Background | known programs that cap frames, record, overlay or remap pads (RivaTuner, Lossless Scaling, Medal, OBS, DS4Windows, ...) | process names only |
 | Game | exe large-address-aware bit, compatibility tab flags (no path), files in the game folder that hook drawing or input, 64-bit DLLs beside a 32-bit game, Steam launch options, Proton version, mod files missing (antivirus quarantine), read-only mod files | PE header, registry, `localconfig.vdf`, `config.vdf` |
 | USF4 + SF4 Ember | the game's `config.ini`, Ember's `settings.json` display/lag values, game sessions in `sf4e.log` and its rotated copies (build revision, how the picture was drawn, frame-rate lines, minutes with loading screens marked) | files |
+
+## Connection check
+
+Measured with every PC check and log bundle, about 3 seconds, against the servers in the catalog's `network` list
+(relays and room services, each tagged with the games that use them):
+
+- **Relays** (UDP 7842): 20 QUIC packets of a version nobody speaks, 100 ms apart, 1200 bytes each. A QUIC server
+  answers each with a version negotiation (RFC 9000 6.1), without a login, a session or anything it keeps. That
+  gives ping (median), loss and jitter over UDP, the way matches go. ICMP ping is not used: Ember's US server drops it.
+- **Room services** (TCP 443): three TCP connects, no TLS and no request, so no rate limit and no log line.
+
+Rules: no relay answers over UDP while a service answers over TCP = UDP blocked (firewall, VPN, router); nothing
+answers = no connection; loss to the best relay from 5% (Check) or 10% (Problem); jitter from 15 ms; a room service
+that does not answer. The report lists each server with its numbers, never an address.
 
 ## Never collected
 
