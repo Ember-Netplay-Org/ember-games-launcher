@@ -14,4 +14,5 @@ pub mod releases;
 pub mod shortcuts;
 pub mod status;
 pub mod steam;
+pub mod steamedit;
 pub mod vdf;

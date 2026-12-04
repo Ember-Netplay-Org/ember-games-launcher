@@ -129,6 +129,7 @@ function renderHeader() {
 
 async function refresh() {
   ov = await invoke("overview");
+  for (const e of ov.steamEditErrors || []) toast("Steam was not changed: " + e);
   if (!sel || !ov.games.some((g) => g.id === sel)) sel = (ov.games.find((g) => g.installed) || ov.games.find((g) => g.game) || ov.games[0] || {}).id;
   renderHeader();
   renderList();
@@ -234,7 +235,7 @@ async function play(id) {
 
 function steamWarn() {
   return ov.steamRunning
-    ? `<div class="note warn">Steam is running. It must close for a moment to save this, then it opens again by itself.</div>`
+    ? `<div class="note warn">Steam is running. It must close for a moment to save this, then it opens again by itself.${ov.gameMode ? " The launcher closes with it; start it again from your library." : ""}</div>`
     : "";
 }
 
@@ -275,6 +276,16 @@ async function addToSteam(id) {
     ${steamWarn()}
     <div class="buttons"><button class="btn" data-close>Not now</button>
     <button class="btn primary" data-primary data-addsteam="${esc(id)}">${ov.steamRunning ? "Restart Steam and add" : "Add"}</button></div>`);
+}
+
+function removeFromSteam(id) {
+  const g = ov.games.find((g) => g.id === id);
+  if (!ov.steamRunning) return doAddSteam(id, true);
+  openDialog(`<span class="eyebrow">${esc(g.name)}</span><h1>Remove ${esc(g.modName)} from Steam</h1><div class="rule"></div>
+    <p class="muted">Takes its entry out of your Steam library. The game and the mod stay installed.</p>
+    ${steamWarn()}
+    <div class="buttons"><button class="btn" data-close>Not now</button>
+    <button class="btn primary" data-primary data-unsteamyes="${esc(id)}">Restart Steam and remove</button></div>`);
 }
 
 async function doAddSteam(id, remove) {
@@ -366,9 +377,17 @@ async function ecfgOpen(id) {
   try { ecfg = { id, rows: await invoke("ember_settings", { id }) }; } catch (e) { return toast(errText(e)); }
   ecfgRender();
 }
+// One change at a time: a press while one is saving waits, and only the newest waiting one is sent.
+let ecfgBusy = false, ecfgNext = null;
 async function ecfgSet(key, value, dir) {
-  try { ecfg.rows = await invoke("ember_setting_set", { id: ecfg.id, key, value }); } catch (e) { return toast(errText(e)); }
-  ecfgRender(key, dir);
+  if (ecfgBusy) { ecfgNext = [key, value, dir]; return; }
+  ecfgBusy = true;
+  try {
+    ecfg.rows = await invoke("ember_setting_set", { id: ecfg.id, key, value });
+    ecfgRender(key, dir);
+  } catch (e) { toast(errText(e)); }
+  ecfgBusy = false;
+  if (ecfgNext) { const n = ecfgNext; ecfgNext = null; ecfgSet(...n); }
 }
 
 // Back to the release before the installed one, same channel: for an update that broke something.
@@ -703,6 +722,7 @@ document.addEventListener("click", async (ev) => {
   if (d.retry) return install(d.retry, false, d.retrytag || null);
   if (d.setup) return doSetup(d.setup);
   if (d.addsteam) return doAddSteam(d.addsteam, false);
+  if (d.unsteamyes) return doAddSteam(d.unsteamyes, true);
   if (d.pick) { const p = firstRun.picks; p.has(d.pick) ? p.delete(d.pick) : p.add(d.pick); return firstRun.draw(); }
   if (d.installpicks !== undefined) {
     closeDialog();
@@ -759,7 +779,7 @@ document.addEventListener("click", async (ev) => {
     case "play": return play(sel);
     case "setup": return steamSetup(sel);
     case "steam": return addToSteam(sel);
-    case "unsteam": return doAddSteam(sel, true);
+    case "unsteam": return removeFromSteam(sel);
     case "channel": return cycleChannel(sel);
     case "notes": return notes(sel);
     case "options": return options(sel);
