@@ -218,6 +218,14 @@ fn display(f: &Facts, m: &Monitor, o: &mut Out) {
 /// back every match. Relays are measured over UDP, the way matches go.
 fn connection(f: &Facts, o: &mut Out) {
     let Some(c) = &f.connection else { return };
+    if c.no_network() {
+        o.problem(
+            "Connection",
+            "No network when the check ran: not one server name could be looked up, even after waiting.",
+            "Wait until the internet is connected (after sleep this can take a moment), then run the check again.",
+        );
+        return;
+    }
     let answered: Vec<_> = c.relays.iter().filter(|r| r.received > 0).collect();
     let reached = c.services.iter().any(|s| s.ms.is_some());
     if !c.relays.is_empty() && answered.is_empty() {
@@ -662,6 +670,16 @@ mod tests {
         let c = conn(&f);
         assert_eq!(c.len(), 1);
         assert!(c[0].level == Level::Problem && c[0].text.contains("blocks UDP"), "{c:?}");
+
+        // No name resolves: one finding, not one per server.
+        let gone = || Some("name not found (temporary failure)".to_string());
+        f.connection = Some(Connection {
+            relays: vec![Relay { error: gone(), ..relay("A", 0, 0.0) }],
+            services: vec![Service { name: "Rooms".into(), ms: None, error: gone() }],
+        });
+        let c = conn(&f);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!(c[0].text.starts_with("No network when the check ran"), "{c:?}");
 
         f.connection = Some(Connection { relays: vec![relay("A", 0, 0.0)], services: svc(None) });
         let c = conn(&f);
