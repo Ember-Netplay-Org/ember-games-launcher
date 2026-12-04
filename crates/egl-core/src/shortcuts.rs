@@ -8,7 +8,7 @@ use crate::vdf::{self, Bin};
 use std::path::{Path, PathBuf};
 
 /// What the Steam entry starts.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub name: String,
@@ -37,7 +37,7 @@ fn quoted(p: &Path) -> String {
 }
 
 /// The pictures of a Steam entry, as files on disk.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pictures {
     pub icon: Option<PathBuf>,
     pub wide: Option<PathBuf>,

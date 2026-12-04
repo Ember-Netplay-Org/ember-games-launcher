@@ -5,7 +5,9 @@
 
 use egl_core::catalog::Catalog;
 use egl_core::install::{self, Installed, State};
-use egl_core::{decklayout, edition, existing, launch, logs, package, pccheck, releases, shortcuts, status, steam};
+use egl_core::{
+    decklayout, edition, existing, launch, logs, package, pccheck, releases, shortcuts, status, steam, steamedit,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -65,6 +67,8 @@ struct Overview {
     deck_layout: Option<Vec<String>>,
     /// Steam's Game Mode: restarting Steam closes the launcher too.
     game_mode: bool,
+    /// Steam changes that failed while the launcher was closed with Steam (read once).
+    steam_edit_errors: Vec<String>,
     games: Vec<status::GameStatus>,
 }
 
@@ -84,6 +88,10 @@ fn overview(app: tauri::State<App>) -> Overview {
             deck_games(&catalog, &state).into_iter().filter(|(_, a)| on.contains(a)).map(|(id, _)| id).collect()
         }),
         game_mode: !cfg!(windows) && decklayout::game_mode(),
+        steam_edit_errors: steamedit::finished(&app.data.join("steam-edit"))
+            .into_iter()
+            .filter_map(|o| o.error)
+            .collect(),
         games: status::scan(&catalog, &state, &app.data),
     }
 }
@@ -489,24 +497,82 @@ fn play(app: tauri::State<App>, id: String) -> Res<()> {
     launch::start(&game, &found, &rec.dir).map_err(|e| e.to_string())
 }
 
-/// Closes Steam when `restart` is set, runs the edit, and starts Steam again.
-fn with_steam_closed<T>(restart: bool, edit: impl FnOnce(&Path) -> Result<T, String>) -> Res<T> {
+/// Makes these Steam edits. With Steam closed: now. With Steam running (only when `restart`):
+/// Windows closes Steam, edits and starts it again. Linux hands the edits to a helper outside
+/// Steam's process tree, because closing Steam also closes a launcher that Steam started (always
+/// in Game Mode); see `steamedit`.
+fn steam_edit(data: &Path, restart: bool, edits: Vec<steamedit::Edit>) -> Res<()> {
     let root = steam::steam_roots().into_iter().next().ok_or("Steam was not found")?;
-    let was_running = steam::steam_running();
-    if was_running {
-        if !restart {
-            return Err("steam-running".into());
-        }
+    if !steam::steam_running() {
+        return steamedit::apply(&root, &edits);
+    }
+    if !restart {
+        return Err("steam-running".into());
+    }
+    if cfg!(windows) {
         if !steam::shutdown_steam(&root, std::time::Duration::from_secs(30)) {
             return Err("Steam did not close; close it and try again".into());
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-    let out = edit(&root);
-    if was_running {
+        let out = steamedit::apply(&root, &edits);
         steam::start_steam(&root);
+        return out;
     }
-    out
+    hand_off(data, root, edits)
+}
+
+/// Linux: starts the helper (`--steam-edit`) with `systemd-run --user`, so it is not one of
+/// Steam's processes, waits until it is ready, then asks Steam to close. A launcher that Steam
+/// started closes with it here; otherwise it waits for the helper's outcome.
+fn hand_off(data: &Path, root: PathBuf, edits: Vec<steamedit::Edit>) -> Res<()> {
+    use std::time::{Duration, Instant};
+    let dir = data.join("steam-edit");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let job = dir.join(format!("{stamp}.json"));
+    let body = serde_json::to_vec(&steamedit::Job { steam_root: root, edits }).map_err(|e| e.to_string())?;
+    install::write_atomic(&job, &body).map_err(|e| e.to_string())?;
+    // The AppImage file, not the binary inside its mount: that mount goes when the launcher does.
+    let exe = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or("the launcher's own file was not found")?;
+    let mut run = std::process::Command::new("systemd-run");
+    run.args(["--user", "--collect", "--quiet"]);
+    for var in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PATH", "HOME"] {
+        if let Ok(v) = std::env::var(var) {
+            run.arg(format!("--setenv={var}={v}"));
+        }
+    }
+    let started = run.arg("--").arg(&exe).arg("--steam-edit").arg(&job).status();
+    let gone = |why: &str| {
+        let _ = std::fs::remove_file(&job);
+        Err(format!("{why} Close Steam and try again."))
+    };
+    if !started.is_ok_and(|s| s.success()) {
+        return gone("Could not start the helper that changes Steam while it restarts.");
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    while !steamedit::waiting_file(&job).exists() {
+        if Instant::now() > end {
+            return gone("The helper that changes Steam while it restarts did not start.");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::process::Command::new("steam").arg("-shutdown").spawn();
+    let outcome = steamedit::outcome_file(&job);
+    let end = Instant::now() + Duration::from_secs(120);
+    while !outcome.exists() {
+        if Instant::now() > end {
+            return Err("Steam did not close in time; nothing was changed.".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let o: steamedit::Outcome =
+        std::fs::read(&outcome).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let _ = std::fs::remove_file(&outcome);
+    o.error.map_or(Ok(()), Err)
 }
 
 /// The Ember games found on this PC, with their Steam appid.
@@ -546,10 +612,9 @@ async fn deck_layout(app: tauri::State<'_, App>, on: bool) -> Res<usize> {
 async fn steam_setup(app: tauri::State<'_, App>, id: String, restart: bool) -> Res<()> {
     let (_, found) = app.located(&id)?;
     let wrapper = app.data.join("steam-wrapper.sh");
+    let data = app.data.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        with_steam_closed(restart, |root| {
-            launch::set_launch_option(root, found.appid, &wrapper, true).map(|_| ()).map_err(|e| e.to_string())
-        })
+        steam_edit(&data, restart, vec![steamedit::Edit::LaunchOption { appid: found.appid, wrapper, on: true }])
     })
     .await
     .map_err(|e| e.to_string())?
@@ -601,17 +666,20 @@ async fn add_to_steam(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: 
     let rec = app.state.lock().unwrap().mods.get(&id).cloned().ok_or("install the mod first")?;
     let pictures = pictures_for(&handle, &app, &game, &rec.dir);
     let entry = shortcuts::entry_for(&app.data, &game, &found, &rec.dir, &pictures).map_err(|e| e.to_string())?;
-    let wrapper = app.data.join("steam-wrapper.sh");
-    let appid = tauri::async_runtime::spawn_blocking(move || {
-        with_steam_closed(restart, |root| {
-            if !cfg!(windows) {
-                launch::set_launch_option(root, found.appid, &wrapper, true).map_err(|e| e.to_string())?;
-            }
-            shortcuts::add(root, &entry, &pictures).map_err(|e| e.to_string())
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let appid = shortcuts::shortcut_appid(&entry.exe, &entry.name);
+    let mut edits = Vec::new();
+    if !cfg!(windows) {
+        edits.push(steamedit::Edit::LaunchOption {
+            appid: found.appid,
+            wrapper: app.data.join("steam-wrapper.sh"),
+            on: true,
+        });
+    }
+    edits.push(steamedit::Edit::AddShortcut { entry, pictures });
+    let data = app.data.clone();
+    tauri::async_runtime::spawn_blocking(move || steam_edit(&data, restart, edits))
+        .await
+        .map_err(|e| e.to_string())??;
     let mut s = app.state.lock().unwrap();
     if let Some(m) = s.mods.get_mut(&id) {
         m.steam_shortcut = true;
@@ -626,8 +694,9 @@ async fn add_to_steam(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: 
 async fn remove_from_steam(app: tauri::State<'_, App>, id: String, restart: bool) -> Res<()> {
     let game = app.game(&id)?;
     let name = game.module.name.clone();
+    let data = app.data.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        with_steam_closed(restart, |root| shortcuts::remove_all(root, &name).map_err(|e| e.to_string()))
+        steam_edit(&data, restart, vec![steamedit::Edit::RemoveShortcut { name }])
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -799,14 +868,15 @@ fn ember_file(app: &App, id: &str) -> Res<PathBuf> {
 }
 
 #[tauri::command]
-fn ember_settings(app: tauri::State<App>, id: String) -> Res<Vec<egl_core::embercfg::Row>> {
-    egl_core::embercfg::read(&ember_file(&app, &id)?)
+async fn ember_settings(app: tauri::State<'_, App>, id: String) -> Res<Vec<egl_core::embercfg::Row>> {
+    let file = ember_file(&app, &id)?;
+    tauri::async_runtime::spawn_blocking(move || egl_core::embercfg::read(&file)).await.map_err(|e| e.to_string())?
 }
 
 /// One Ember setting, only with the game closed: Ember writes all of them back when it saves.
 #[tauri::command]
-fn ember_setting_set(
-    app: tauri::State<App>,
+async fn ember_setting_set(
+    app: tauri::State<'_, App>,
     id: String,
     key: String,
     value: serde_json::Value,
@@ -816,8 +886,12 @@ fn ember_setting_set(
         return Err(format!("Close {} first: Ember writes its settings back while it runs.", running.join(", ")));
     }
     let file = ember_file(&app, &id)?;
-    egl_core::embercfg::write(&file, &key, &value)?;
-    egl_core::embercfg::read(&file)
+    tauri::async_runtime::spawn_blocking(move || {
+        egl_core::embercfg::write(&file, &key, &value)?;
+        egl_core::embercfg::read(&file)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The PC check for one game (or the PC alone), to show before anything is sent.
@@ -1125,6 +1199,14 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
+    // The helper that changes Steam's files while Steam restarts (Linux; see steamedit).
+    #[cfg(not(windows))]
+    {
+        let a: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if a.len() == 3 && a[1] == "--steam-edit" {
+            std::process::exit(steamedit::helper(Path::new(&a[2])));
+        }
+    }
     let data = install::data_dir();
     let _ = std::fs::create_dir_all(&data);
     let state = State::load(&data.join("state.json"));
