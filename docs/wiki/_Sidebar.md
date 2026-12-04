@@ -4,3 +4,4 @@
 - [[Updates]]
 - [[Steam and Steam Deck|Steam-and-Steam-Deck]]
 - [[When something goes wrong|When-something-goes-wrong]]
+- [[PC check|PC-check]]

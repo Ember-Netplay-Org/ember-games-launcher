@@ -64,6 +64,32 @@ function windowsGames() {
   ];
 }
 
+const FR_FIXED = { level: "Problem", area: "Game settings", text: "Frame rate is VARIABLE, not FIXED.",
+  fix: "In the game: Options > Display > Frame rate: FIXED. Matches desync without it.", action: "frame-rate-fixed" };
+const GAMEBAR = { level: "Problem", area: "Background", text: "Xbox Game Bar records in the background.",
+  fix: "Settings > Gaming > Captures > turn off \"Record what happened\": it records the game all the time.", action: "gamebar-history-off" };
+const FSO = { level: "Check", area: "Game settings", text: "The game runs in Full Screen with Windows' fullscreen optimizations on.",
+  fix: "Windows then composes the picture, which measured about a frame slower.", action: "fso-off" };
+const WIFI = { level: "Problem", area: "Network", text: "You are on Wi-Fi (5 GHz).",
+  fix: "Use an Ethernet cable to the router: Wi-Fi lag spikes show up as teleports and stutter." };
+
+function pcCheckResult(problems, undo) {
+  return {
+    findings: [{ level: "Ok", area: "Game settings", text: "Stage Detail is HIGH.", fix: "" }, ...problems],
+    undo,
+    text: [
+      "Ember PC check",
+      "Windows        Windows 11 Home 24H2",
+      "CPU            AMD Ryzen 5 5600",
+      "GPU            NVIDIA GeForce RTX 3060",
+      "Monitor 1      2560x1440, 144 Hz (game)",
+      "Game           Ultra Street Fighter IV (Steam app 45760)",
+      "Mod            SF4 Ember Netplay v1.6.1",
+      "Relay EU       31 ms, 0% loss",
+    ].join("\n"),
+  };
+}
+
 function windows(tweak) {
   const cfg = {
     welcome: false,
@@ -213,28 +239,27 @@ module.exports = [
     cfg: windows(),
     steps: [`showTab("logs");`, blur],
   },
+  // PC check: real findings and fixes (crates/egl-core/src/pccheck/rules.rs, fix.rs).
   {
     id: "pc-check", shot: "dialog",
+    viewport: { width: 1280, height: 1000 },  // taller, so the whole list and its title fit
+    cfg: windows((cfg) => { cfg.pcCheck = pcCheckResult([FR_FIXED, GAMEBAR, FSO, WIFI], []); }),
+    steps: [`pcCheck("usf4");`],
+  },
+  {
+    id: "pc-check-undo", shot: "dialog",
     cfg: windows((cfg) => {
-      cfg.pcCheck = {
-        findings: [
-          { level: "Ok", area: "Game", text: "Game files found.", fix: "" },
-          { level: "Check", area: "Display", text: "Windows scaling is 150% on the monitor the game uses.", fix: "", action: "dpi-override" },
-          { level: "Problem", area: "Connection", text: "4% packet loss to Ember relay EU.", fix: "Use a cable instead of Wi-Fi, or close downloads while you play." },
-        ],
-        undo: [],
-        text: [
-          "Ember PC check",
-          "Windows        Windows 11 Home 24H2",
-          "CPU            AMD Ryzen 5 5600",
-          "GPU            NVIDIA GeForce RTX 3060",
-          "Monitor 1      2560x1440, 144 Hz, Windows scaling 150% (game)",
-          "Game           Ultra Street Fighter IV (Steam app 45760)",
-          "Mod            SF4 Ember Netplay v1.6.1",
-          "Relay EU       31 ms, 4% loss",
-        ].join("\n"),
-      };
+      cfg.pcCheck = pcCheckResult([WIFI], [
+        { id: "frame-rate-fixed", label: "Set the game's frame rate to FIXED" },
+        { id: "gamebar-history-off", label: "Turn off Game Bar background recording" },
+        { id: "fso-off", label: "Disable fullscreen optimizations for the game" },
+      ]);
     }),
+    steps: [`pcCheck("usf4");`],
+  },
+  {
+    id: "pc-check-clear", shot: "dialog",
+    cfg: windows((cfg) => { cfg.pcCheck = pcCheckResult([], []); }),
     steps: [`pcCheck("usf4");`],
   },
 ];

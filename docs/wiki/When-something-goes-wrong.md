@@ -14,8 +14,6 @@ Send your logs to the Ember developers, or check your PC.
 
 ![Logs](images/logs-page.png)
 
-4. Lag or a stretched picture? On **Logs**, click **PC check**, then **Fix** where offered.
-
-![PC check](images/pc-check.png)
+4. Lag, desync or a stretched picture? Run the [[PC check|PC-check]].
 
 5. Mod acting strange? In **Library**, click **Check files**, then **Repair**.
