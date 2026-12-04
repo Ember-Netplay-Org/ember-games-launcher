@@ -1,0 +1,12 @@
+{
+  "name": "ember-wiki-shots",
+  "private": true,
+  "description": "Screenshots of the launcher UI for the wiki, from a mocked backend",
+  "scripts": {
+    "shots": "node shots.js"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "5.3.0",
+    "playwright": "1.63.0"
+  }
+}
