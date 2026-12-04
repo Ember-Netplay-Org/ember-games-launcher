@@ -177,18 +177,36 @@ pub fn proton_prefix(game: &GameInstall) -> PathBuf {
     game.library.join(format!("steamapps/compatdata/{}/pfx", game.appid))
 }
 
+/// The exe names of the running processes, lower case (Windows). One snapshot takes a few
+/// milliseconds; tasklist took seconds on a busy PC, and the window waited for it.
+#[cfg(windows)]
+pub fn process_names() -> Vec<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut names = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return names };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let end = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                names.push(String::from_utf16_lossy(&e.szExeFile[..end]).trim().to_lowercase());
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    names
+}
+
 /// Whether Steam is running. Steam rewrites shortcuts.vdf and localconfig.vdf
 /// from memory when it exits, so they are only edited while it is closed.
 pub fn steam_running() -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("steam.exe"))
-            .unwrap_or(false)
+        process_names().iter().any(|n| n == "steam.exe")
     }
     #[cfg(not(windows))]
     {
@@ -205,15 +223,7 @@ pub fn running(names: &[String]) -> Vec<String> {
         return Vec::new();
     }
     #[cfg(windows)]
-    let list = {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("tasklist")
-            .args(["/FO", "CSV", "/NH"])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
-            .unwrap_or_default()
-    };
+    let list = process_names().join("\n");
     #[cfg(not(windows))]
     let list = std::process::Command::new("ps")
         .args(["-eo", "args="])
