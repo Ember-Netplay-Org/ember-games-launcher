@@ -116,7 +116,9 @@ async fn main() {
                 }
                 _ => {
                     let started = std::time::Instant::now();
-                    println!("{}", egl_core::pccheck::report(gref));
+                    let mut base = egl_core::pccheck::pc();
+                    base.connection = Some(egl_core::pccheck::net::measure(&catalog.network.for_game(id.as_deref())));
+                    println!("{}", egl_core::pccheck::report_with(&base, gref));
                     eprintln!("pc check: {} ms", started.elapsed().as_millis());
                 }
             }

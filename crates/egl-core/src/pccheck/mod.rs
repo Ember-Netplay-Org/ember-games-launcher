@@ -9,6 +9,7 @@
 
 mod files;
 pub mod fix;
+pub mod net;
 mod render;
 mod rules;
 mod usf4;
@@ -46,6 +47,8 @@ pub struct Facts {
     pub game: Option<GameFacts>,
     /// Steps that could not be read, with the reason.
     pub unreadable: Vec<String>,
+    /// Latency and loss to the mods' servers, when measured.
+    pub connection: Option<net::Connection>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

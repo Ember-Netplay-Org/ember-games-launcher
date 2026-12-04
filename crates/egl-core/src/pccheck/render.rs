@@ -205,6 +205,38 @@ pub fn render(f: &Facts, found: &[Finding], took: std::time::Duration) -> String
         },
     );
 
+    if let Some(c) = &f.connection {
+        section(&mut s, "CONNECTION TO THE MODS' SERVERS");
+        let ms = |v: Option<f64>| v.map(|x| format!("{x:.0} ms")).unwrap_or_else(|| "-".into());
+        for r in &c.relays {
+            match &r.error {
+                Some(e) => kv(&mut s, &r.name, format!("not measured: {e}")),
+                None => kv(
+                    &mut s,
+                    &r.name,
+                    format!(
+                        "{} ping, {:.0}% loss ({} of {}), {} jitter (UDP)",
+                        ms(r.ms),
+                        r.loss_percent(),
+                        r.sent - r.received.min(r.sent),
+                        r.sent,
+                        ms(r.jitter_ms)
+                    ),
+                ),
+            }
+        }
+        for x in &c.services {
+            kv(
+                &mut s,
+                &x.name,
+                match x.ms {
+                    Some(v) => format!("answers, {v:.0} ms (TCP connect)"),
+                    None => format!("no answer: {}", x.error.as_deref().unwrap_or("?")),
+                },
+            );
+        }
+    }
+
     if let Some(gm) = &f.game {
         section(&mut s, &format!("GAME: {}", gm.name));
         kv(&mut s, "Exe", &gm.exe_name);

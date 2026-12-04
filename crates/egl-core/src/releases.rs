@@ -76,6 +76,14 @@ pub fn pick(channel: &Channel, list: &[GhRelease]) -> Option<Release> {
     candidates(channel, list).into_iter().next()
 }
 
+/// The release the channel published before `tag`: the way back when an update broke something.
+/// None when `tag` is not in the list (too old, or not of this channel) or is the oldest one.
+pub fn before(channel: &Channel, list: &[GhRelease], tag: &str) -> Option<Release> {
+    let all = candidates(channel, list);
+    let i = all.iter().position(|r| r.tag == tag)?;
+    all.into_iter().nth(i + 1)
+}
+
 fn to_release(r: &GhRelease, a: &GhAsset) -> Release {
     let sums = r
         .assets
@@ -193,6 +201,21 @@ mod tests {
         assert_eq!(all, ["v1.6.1-nightly20261116", "v1.6.0-nightly20261115.2"]);
         assert_eq!(r.sha256.as_deref(), Some("ab".repeat(32).as_str()));
         assert!(r.checksum_url.unwrap().ends_with(".zip.sha256"));
+    }
+
+    #[test]
+    fn before_is_the_previous_release_of_the_channel() {
+        let list = vec![
+            rel("v1.7.1", false, "2026-12-01", &["m-1.7.1.zip"]),
+            rel("v1.7.1-beta.1", true, "2026-11-25", &["m-1.7.1-beta.1.zip"]),
+            rel("v1.7.0", false, "2026-11-20", &["m-1.7.0.zip"]),
+            rel("v1.6.0", false, "2026-11-01", &["m-1.6.0.zip"]),
+        ];
+        let ch = channel(false, r"^v\d+\.\d+\.\d+$", r"^m-.*\.zip$");
+        assert_eq!(before(&ch, &list, "v1.7.1").unwrap().tag, "v1.7.0");
+        assert_eq!(before(&ch, &list, "v1.7.0").unwrap().tag, "v1.6.0");
+        assert!(before(&ch, &list, "v1.6.0").is_none());
+        assert!(before(&ch, &list, "v1.7.1-beta.1").is_none(), "not a stable release");
     }
 
     #[test]

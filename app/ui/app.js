@@ -173,7 +173,7 @@ function closeDialog() {
 
 const STEPS = ["Read the catalog and pick the release", "Download the package", "Check the file against its checksum", "Unpack it into its own folder", "Done"];
 
-async function install(id, thenPlay) {
+async function install(id, thenPlay, tag) {
   const g = ov.games.find((g) => g.id === id);
   installing = id;
   renderDetail();
@@ -188,9 +188,9 @@ async function install(id, thenPlay) {
       : "The mod goes in a folder of its own, never into the game's folder."} Updating keeps the files the mod wrote there (settings, logs).</p>
     <div class="buttons"><button class="btn" data-close>Run in background</button></div>`);
   try {
-    await invoke("install_mod", { id });
+    await invoke("install_mod", { id, tag: tag || null });
     closeDialog();
-    toast(g.modName + " is installed.");
+    toast(tag ? `${g.modName} ${tag} is installed. Update brings the newest back.` : g.modName + " is installed.");
     await refresh();
     const now = ov.games.find((x) => x.id === id);
     if (thenPlay && now) await play(id);
@@ -198,7 +198,7 @@ async function install(id, thenPlay) {
   } catch (e) {
     $("#dialog").innerHTML = `<span class="eyebrow">${esc(g.name)}</span><h1>Install did not finish</h1><div class="rule"></div>
       <div class="note err">${esc(errText(e))}</div><p class="muted">Nothing in the game's folder was changed, and a mod that was already installed is still there.</p>
-      <div class="buttons"><button class="btn" data-close>Close</button><button class="btn primary" data-primary data-retry="${esc(id)}">Try again</button></div>`;
+      <div class="buttons"><button class="btn" data-close>Close</button><button class="btn primary" data-primary data-retry="${esc(id)}" data-retrytag="${esc(tag || "")}">Try again</button></div>`;
   } finally {
     installing = null;
     renderDetail();
@@ -316,9 +316,27 @@ function options(id) {
       ${g.game ? `<button class="btn" data-folder="game">Open game folder</button>` : ""}
       <button class="btn" data-do-dialog="find">Change game folder</button>
       ${g.installed ? `<button class="btn" data-bundle="${esc(id)}">Zip new logs</button>` : ""}
+      ${g.installed && !g.installed.adopted ? `<button class="btn" data-back="${esc(id)}">Previous version…</button>` : ""}
       ${g.installed ? `<button class="btn ghost" data-uninstall="${esc(id)}">${g.installed.adopted ? "Stop managing" : "Uninstall mod"}</button>` : ""}
     </div>
     <div class="buttons"><button class="btn" data-close>Back</button></div>`);
+}
+
+// Back to the release before the installed one, same channel: for an update that broke something.
+async function goBack(id) {
+  const g = ov.games.find((g) => g.id === id);
+  openDialog(`<span class="eyebrow">${esc(g.name)}</span><h1>Previous version</h1><div class="rule"></div><p class="muted">Looking on GitHub…</p>`);
+  let r;
+  try { r = await invoke("previous_release", { id }); } catch (e) { closeDialog(); return toast(errText(e)); }
+  if (!r) return openDialog(`<span class="eyebrow">${esc(g.name)}</span><h1>Previous version</h1><div class="rule"></div>
+    <p class="muted">GitHub lists no ${esc(channelLabel(g))} release before ${esc(g.installed.tag)}.</p>
+    <div class="buttons"><button class="btn" data-close data-primary>Back</button></div>`);
+  openDialog(`<span class="eyebrow">${esc(g.name)}</span><h1>Go back to ${esc(r.tag)}?</h1><div class="rule"></div>
+    <p>You have ${esc(g.installed.tag)}. ${esc(r.tag)} is the ${esc(channelLabel(g))} release before it${r.published ? `, from ${esc(r.published.slice(0, 10))}` : ""}.</p>
+    <p class="muted">Its files replace the mod's; your settings, replays and logs stay. Update brings the newest back.</p>
+    <div class="note notes-box">${esc(r.notes || "No notes on this release.")}</div>
+    <div class="buttons"><button class="btn" data-close>Keep ${esc(g.installed.tag)}</button>
+    <button class="btn primary" data-primary data-back-yes="${esc(id)}" data-backtag="${esc(r.tag)}">Install ${esc(r.tag)}</button></div>`);
 }
 
 function notes(id) {
@@ -448,6 +466,40 @@ async function bundle(ids) {
   if ($("#view-logs").classList.contains("on")) renderLogs();
 }
 
+// Crash notice: a game wrote a new crash dump since the player was last asked. Asked once per crash.
+let crashAsking = false;
+async function crashCheck() {
+  if (crashAsking || dialogBack) return;
+  let list = [];
+  try { list = await invoke("crash_check"); } catch (_) { return; }
+  const c = list[0];
+  if (!c) return;
+  crashAsking = true;
+  const when = new Date(c.at * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  openDialog(`
+    <span class="eyebrow">${esc(c.name)}</span>
+    <h1>The game crashed</h1><div class="rule"></div>
+    <p>${esc(c.name)} crashed (${esc(when)}). Its logs and the small crash report help the Ember developers find out why.</p>
+    <p class="muted">You see what goes before anything is sent. No names or addresses are in it.</p>
+    <div class="buttons"><button class="btn" data-crash="later" data-crashid="${esc(c.id)}" data-crashat="${c.at}">Not now</button>
+    <button class="btn primary" data-primary data-crash="send" data-crashid="${esc(c.id)}" data-crashat="${c.at}">Send the logs…</button></div>`,
+    () => crashAnswer(c.id, c.at, false));
+}
+
+async function crashAnswer(id, at, sendIt) {
+  try { await invoke("crash_ack", { id, at }); } catch (_) { /* asked again next time */ }
+  crashAsking = false;
+  closeDialog();
+  if (!sendIt) return;
+  let b = null;
+  try { b = await invoke("make_log_bundle", { ids: [id] }); } catch (e) { return toast(errText(e)); }
+  if (!b) return toast("No new logs since the last bundle you sent.");
+  await renderLogs();
+  send(b.file);
+}
+setInterval(crashCheck, 15000);
+window.addEventListener("focus", crashCheck);
+
 // PC check: what is found on this PC for a game, shown in full before anything is sent.
 async function pcCheck(id) {
   openDialog(`<span class="eyebrow">PC check</span><h1>Checking this PC…</h1><div class="rule"></div>`);
@@ -537,6 +589,9 @@ function renderSettings() {
     row("Steam", ov.steam || "Not found"),
     row("Catalog", ov.catalogSource === "online" ? "Newest, from the launcher's repo" : ov.catalogSource === "saved" ? "Last one fetched (offline)" : ov.catalogSource === "file" ? "A local file (EMBER_GAMES_CATALOG)" : "The copy built into this launcher"),
     row("Launcher data", "Mods, downloads and logs", "Open", 'data-folder-global="data"'),
+    ...(ov.keepInTray == null ? [] : [row("Closing the window",
+      ov.keepInTray ? "Keeps the launcher in the tray (it uses almost no memory there)" : "Quits the launcher",
+      ov.keepInTray ? "Quit instead" : "Keep in the tray", `data-tray="${ov.keepInTray ? "off" : "on"}"`)]),
     row("Version", "Ember Games Launcher " + (appVersion || "")),
   ].join("");
 }
@@ -565,7 +620,7 @@ document.addEventListener("click", async (ev) => {
   if (d.launcherUpdate === "notes") return invoke("open_release_page", { url: launcherUpdate.page }).catch((e) => toast(errText(e)));
   if (d.game) { sel = d.game; renderList(); renderDetail(); focusSelected(); return; }
   if (d.close !== undefined) return closeDialog();
-  if (d.retry) return install(d.retry);
+  if (d.retry) return install(d.retry, false, d.retrytag || null);
   if (d.setup) return doSetup(d.setup);
   if (d.addsteam) return doAddSteam(d.addsteam, false);
   if (d.pick) { const p = firstRun.picks; p.has(d.pick) ? p.delete(d.pick) : p.add(d.pick); return firstRun.draw(); }
@@ -585,9 +640,17 @@ document.addEventListener("click", async (ev) => {
   if (d.xlln) return xllnRestore(sel);
   if (d.repair) { closeDialog(); return install(d.repair); }
   if (d.folder) return invoke("open_folder", { kind: d.folder, id: sel }).catch((e) => toast(errText(e)));
+  if (d.tray) {
+    try { await invoke("set_keep_in_tray", { on: d.tray === "on" }); } catch (e) { return toast(errText(e)); }
+    await refresh();
+    return renderSettings();
+  }
   if (d.folderGlobal) return invoke("open_folder", { kind: d.folderGlobal }).catch((e) => toast(errText(e)));
   if (d.page) return invoke("open_release_page", { url: d.page }).catch((e) => toast(errText(e)));
   if (d.bundle) { closeDialog(); return bundle([d.bundle]); }
+  if (d.back) return goBack(d.back);
+  if (d.backYes) { closeDialog(); return install(d.backYes, false, d.backtag); }
+  if (d.crash) return crashAnswer(d.crashid, Number(d.crashat), d.crash === "send");
   if (d.pccheck) return pcCheck(d.pccheck);
   if (d.pcfix === "check-files") { closeDialog(); return checkFiles(d.pcgame); }
   if (d.pcfix) return pcFix(d.pcgame || null, [d.pcfix]);

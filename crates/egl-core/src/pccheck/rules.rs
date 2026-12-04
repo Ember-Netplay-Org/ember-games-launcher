@@ -35,6 +35,7 @@ pub fn findings(f: &Facts) -> Vec<Finding> {
         display(f, m, &mut o);
     }
     security_and_network(f, &mut o);
+    connection(f, &mut o);
     for a in &f.apps {
         o.add(a.severity, "Background", format!("{} is running.", a.label), a.fix.clone());
     }
@@ -210,6 +211,71 @@ fn display(f: &Facts, m: &Monitor, o: &mut Out) {
             ),
             "If the game stutters, try the same rate on all monitors, or turn the others off while playing.",
         );
+    }
+}
+
+/// Loss and jitter come before latency: a far relay is only a longer way round, a lossy line rolls
+/// back every match. Relays are measured over UDP, the way matches go.
+fn connection(f: &Facts, o: &mut Out) {
+    let Some(c) = &f.connection else { return };
+    let answered: Vec<_> = c.relays.iter().filter(|r| r.received > 0).collect();
+    let reached = c.services.iter().any(|s| s.ms.is_some());
+    if !c.relays.is_empty() && answered.is_empty() {
+        if reached {
+            o.problem(
+                "Connection",
+                "No relay answered over UDP, while the servers answer over TCP: a firewall, VPN or the router blocks UDP.",
+                "Matches then go through a relay over TCP, with more lag and stutter. Allow the mod in the firewall (or antivirus), try without the VPN, or look for a UDP or game filter in the router.",
+            );
+        } else {
+            o.problem(
+                "Connection",
+                "None of the mod's servers answered: no internet, or something blocks the launcher.",
+                "Check the internet connection, then a firewall, VPN or parental filter.",
+            );
+        }
+    } else if let Some(best) =
+        answered.iter().min_by(|a, b| a.ms.unwrap_or(f64::MAX).total_cmp(&b.ms.unwrap_or(f64::MAX)))
+    {
+        let loss = answered.iter().map(|r| r.loss_percent()).fold(f64::MAX, f64::min);
+        let jitter = best.jitter_ms.unwrap_or(0.0);
+        let wired = f.network.kind.as_deref() == Some("Ethernet");
+        let why = if wired {
+            "Look for a download or stream on this network, or restart the router."
+        } else {
+            "Usually Wi-Fi: use a cable, or move closer to the router; also look for a download or stream on this network."
+        };
+        if loss >= 10.0 {
+            o.problem("Connection", format!("{loss:.0}% of packets lost, even to the best server. Lost packets mean rollbacks and stutter in every match."), why);
+        } else if loss >= 5.0 {
+            o.check(
+                "Connection",
+                format!("{loss:.0}% of packets lost, even to the best server: some rollbacks and stutter."),
+                why,
+            );
+        }
+        if jitter >= 15.0 {
+            o.check("Connection", format!("The ping jumps by {jitter:.0} ms from one packet to the next (jitter): input delay has to cover the worst of it."), why);
+        }
+        if loss < 5.0 && jitter < 15.0 {
+            o.ok(
+                "Connection",
+                format!(
+                    "Nearest relay {} at {:.0} ms, {loss:.0}% loss, {jitter:.0} ms jitter.",
+                    best.name,
+                    best.ms.unwrap_or(0.0)
+                ),
+            );
+        }
+    }
+    if reached || answered.is_empty() {
+        for s in c.services.iter().filter(|s| s.ms.is_none()) {
+            o.problem(
+                "Connection",
+                format!("{} did not answer ({}).", s.name, s.error.as_deref().unwrap_or("no answer")),
+                "When it is the only one, the server may be down for a moment: try again later. Otherwise a firewall or filter blocks it.",
+            );
+        }
     }
 }
 
@@ -572,5 +638,47 @@ mod tests {
         assert!(findings(&f).iter().all(|x| !x.text.contains("Radeon")));
         f.power.laptop = Some(true);
         assert!(findings(&f).iter().any(|x| x.text.contains("Radeon")));
+    }
+
+    #[test]
+    fn blocked_udp_and_loss_are_told_apart() {
+        use crate::pccheck::net::{Connection, Relay, Service};
+        let relay = |name: &str, received: u32, ms: f64| Relay {
+            name: name.into(),
+            sent: 20,
+            received,
+            ms: (received > 0).then_some(ms),
+            jitter_ms: Some(2.0),
+            error: None,
+        };
+        let svc = |ms: Option<f64>| {
+            vec![Service { name: "Rooms".into(), ms, error: ms.is_none().then(|| "timed out".into()) }]
+        };
+        let mut f = Facts::default();
+        let conn = |f: &Facts| findings(f).into_iter().filter(|x| x.area == "Connection").collect::<Vec<_>>();
+
+        f.connection =
+            Some(Connection { relays: vec![relay("A", 0, 0.0), relay("B", 0, 0.0)], services: svc(Some(30.0)) });
+        let c = conn(&f);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].level == Level::Problem && c[0].text.contains("blocks UDP"), "{c:?}");
+
+        f.connection = Some(Connection { relays: vec![relay("A", 0, 0.0)], services: svc(None) });
+        let c = conn(&f);
+        assert!(c[0].text.contains("None of the mod's servers"), "{c:?}");
+        assert!(c[1].text.contains("Rooms did not answer"), "{c:?}");
+
+        // Loss counts on the best relay: a far relay losing more does not make it worse.
+        f.connection = Some(Connection {
+            relays: vec![relay("Near", 19, 30.0), relay("Far", 10, 150.0)],
+            services: svc(Some(30.0)),
+        });
+        let c = conn(&f);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].level == Level::Check && c[0].text.starts_with("5% of packets lost"), "{c:?}");
+
+        f.connection = Some(Connection { relays: vec![relay("Near", 20, 30.0)], services: svc(Some(30.0)) });
+        let c = conn(&f);
+        assert!(c[0].level == Level::Ok && c[0].text.contains("Near at 30 ms"), "{c:?}");
     }
 }
