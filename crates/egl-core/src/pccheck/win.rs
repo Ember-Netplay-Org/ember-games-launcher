@@ -534,22 +534,7 @@ fn network(f: &mut Facts) {
 
 /// Known programs that add lag, cap frames, record or hook the game.
 fn apps() -> Vec<App> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut names: Vec<String> = Vec::new();
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
-        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        if Process32FirstW(snap, &mut e).is_ok() {
-            loop {
-                names.push(wide(&e.szExeFile).to_lowercase());
-                if Process32NextW(snap, &mut e).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snap);
-    }
+    let names = crate::steam::process_names();
     known_apps(&names)
 }
 

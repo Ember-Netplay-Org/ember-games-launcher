@@ -223,7 +223,11 @@ pub fn set(text: &str, key: &str, value: &Value) -> Result<String, String> {
         valid(&s, &v)?;
         sec.insert(key.into(), v);
     }
-    let out = serde_json::to_string_pretty(&Value::Object(doc)).unwrap();
+    let mut out = serde_json::to_string_pretty(&Value::Object(doc)).unwrap();
+    // Keep the file's last line break as it was.
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
     if out.len() > 256 * 1024 {
         return Err("Ember's settings file would be too big".into());
     }
@@ -236,6 +240,9 @@ pub fn write(file: &Path, key: &str, value: &Value) -> Result<(), String> {
     let _lock = lock(file)?;
     let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let out = set(&text, key, value)?;
+    if out == text {
+        return Ok(());
+    }
     crate::install::write_atomic(file, out.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -287,6 +294,14 @@ mod tests {
         assert_eq!(get(&r, "controllerLayer"), json!(false), "the label is the opposite of the key");
         assert_eq!(get(&r, "interfaceScale"), json!(1.0), "a bad value reads as Ember's default");
         assert_eq!(get(&r, "matchHudSize"), json!(1));
+    }
+
+    #[test]
+    fn the_same_value_gives_the_same_bytes() {
+        let once = set(FILE, "inputDelay", &json!(-1)).unwrap();
+        assert_eq!(set(&once, "inputDelay", &json!(-1)).unwrap(), once);
+        let nl = format!("{once}\n");
+        assert_eq!(set(&nl, "inputDelay", &json!(-1)).unwrap(), nl, "the last line break stays");
     }
 
     #[test]
