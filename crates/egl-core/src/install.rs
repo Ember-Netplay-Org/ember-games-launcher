@@ -67,6 +67,12 @@ pub struct State {
     /// The channel picked per game before anything is installed.
     #[serde(default)]
     pub channels: BTreeMap<String, String>,
+    /// Windows: closing the window keeps the launcher in the tray (`None` = the default, yes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_in_tray: Option<bool>,
+    /// Per game, the time (Unix seconds) of the newest crash dump the player was already asked about.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub crash_seen: BTreeMap<String, u64>,
 }
 
 impl State {

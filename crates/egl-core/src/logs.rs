@@ -137,6 +137,18 @@ pub fn find_logs(game: &Game, mod_dir: Option<&Path>, install: Option<&GameInsta
     out
 }
 
+/// The newest crash dump among a game's log files and when it was written (Unix seconds).
+pub fn newest_dump(files: &[PathBuf]) -> Option<(PathBuf, u64)> {
+    files
+        .iter()
+        .filter(|p| p.file_name().is_some_and(|n| is_dump(&n.to_string_lossy())))
+        .filter_map(|p| {
+            let t = std::fs::metadata(p).ok()?.modified().ok()?;
+            Some((p.clone(), t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()))
+        })
+        .max_by_key(|(_, t)| *t)
+}
+
 /// The hash of a file's first `len` bytes (fewer when it is shorter).
 fn head_hash(path: &Path, len: u64) -> std::io::Result<String> {
     let mut buf = Vec::new();

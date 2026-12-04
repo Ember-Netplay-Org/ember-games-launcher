@@ -15,6 +15,9 @@ pub struct Catalog {
     pub games: Vec<Game>,
     #[serde(default)]
     pub reports: Reports,
+    /// The servers the PC check measures the connection to.
+    #[serde(default, skip_serializing_if = "crate::pccheck::net::Targets::is_empty")]
+    pub network: crate::pccheck::net::Targets,
 }
 
 /// Where log bundles go. No url: bundles are only saved to disk.

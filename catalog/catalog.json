@@ -243,5 +243,97 @@
   "reports": {
     "url": "https://logs.fraccie.be/v1/logs",
     "note": "ember-logs (docs/LOG_UPLOADS.md): bundles are kept 90 days and read only by the Ember developers."
+  },
+  "network": {
+    "relays": [
+      {
+        "name": "Ember relay US",
+        "host": "relay.embernetplay.link",
+        "port": 7842,
+        "games": [
+          "usf4"
+        ]
+      },
+      {
+        "name": "Ember relay EU",
+        "host": "relay-eu.embernetplay.link",
+        "port": 7842,
+        "games": [
+          "usf4"
+        ]
+      },
+      {
+        "name": "Public relay US east",
+        "host": "use1-1.relay.n0.iroh.link",
+        "port": 7842,
+        "games": [
+          "usf4",
+          "sfxt",
+          "umvc3"
+        ]
+      },
+      {
+        "name": "Public relay US west",
+        "host": "usw1-1.relay.n0.iroh.link",
+        "port": 7842,
+        "games": [
+          "usf4",
+          "sfxt",
+          "umvc3"
+        ]
+      },
+      {
+        "name": "Public relay EU",
+        "host": "euc1-1.relay.n0.iroh.link",
+        "port": 7842,
+        "games": [
+          "usf4",
+          "sfxt",
+          "umvc3"
+        ]
+      },
+      {
+        "name": "Public relay Asia",
+        "host": "aps1-1.relay.n0.iroh.link",
+        "port": 7842,
+        "games": [
+          "usf4",
+          "sfxt",
+          "umvc3"
+        ]
+      }
+    ],
+    "services": [
+      {
+        "name": "Ember rooms and invites",
+        "host": "bridge.embernetplay.link",
+        "port": 443,
+        "games": [
+          "usf4",
+          "umvc3"
+        ]
+      },
+      {
+        "name": "SFxT rooms",
+        "host": "ember.fraccie.be",
+        "port": 443,
+        "games": [
+          "sfxt"
+        ]
+      },
+      {
+        "name": "UMvC3 rooms",
+        "host": "umvc3.ember.fraccie.be",
+        "port": 443,
+        "games": [
+          "umvc3"
+        ]
+      },
+      {
+        "name": "Log uploads",
+        "host": "logs.fraccie.be",
+        "port": 443
+      }
+    ]
   }
 }

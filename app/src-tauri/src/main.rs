@@ -59,6 +59,8 @@ struct Overview {
     steam_running: bool,
     catalog_source: String,
     reports_configured: bool,
+    /// Windows only: closing the window keeps the launcher in the tray.
+    keep_in_tray: Option<bool>,
     games: Vec<status::GameStatus>,
 }
 
@@ -72,19 +74,37 @@ fn overview(app: tauri::State<App>) -> Overview {
         steam_running: steam::steam_running(),
         catalog_source: app.catalog_source.lock().unwrap().clone(),
         reports_configured: catalog.reports.url.is_some(),
+        keep_in_tray: cfg!(windows).then(|| keep_in_tray(&state)),
         games: status::scan(&catalog, &state, &app.data),
     }
 }
 
-#[tauri::command]
-async fn latest(app: tauri::State<'_, App>, id: String, channel: Option<String>) -> Res<releases::Release> {
-    let game = app.game(&id)?;
+/// GitHub's release list for one channel of the game.
+async fn channel_releases(
+    app: &App,
+    id: &str,
+    channel: Option<String>,
+) -> Res<(egl_core::catalog::Channel, Vec<releases::GhRelease>)> {
+    let game = app.game(id)?;
     let channel = channel.unwrap_or_else(|| status::channel_for(&game, &app.state.lock().unwrap()));
     let ch = game.module.channel(&channel).ok_or("unknown channel")?.clone();
     let text = install::fetch_text(&app.http, &releases::api_url(&ch.repo)).await.map_err(|e| e.to_string())?;
-    let list: Vec<releases::GhRelease> =
-        serde_json::from_str(&text).map_err(|e| format!("GitHub answered oddly: {e}"))?;
+    let list = serde_json::from_str(&text).map_err(|e| format!("GitHub answered oddly: {e}"))?;
+    Ok((ch, list))
+}
+
+#[tauri::command]
+async fn latest(app: tauri::State<'_, App>, id: String, channel: Option<String>) -> Res<releases::Release> {
+    let (ch, list) = channel_releases(&app, &id, channel).await?;
     releases::pick(&ch, &list).ok_or_else(|| format!("no {} release with a package yet", ch.label))
+}
+
+/// The release of the installed channel before the installed one, if GitHub still lists it.
+#[tauri::command]
+async fn previous_release(app: tauri::State<'_, App>, id: String) -> Res<Option<releases::Release>> {
+    let Some(rec) = app.state.lock().unwrap().mods.get(&id).cloned() else { return Ok(None) };
+    let (ch, list) = channel_releases(&app, &id, Some(rec.channel)).await?;
+    Ok(releases::before(&ch, &list, &rec.tag))
 }
 
 #[tauri::command]
@@ -131,7 +151,12 @@ impl Drop for BusyGuard<'_> {
 }
 
 #[tauri::command]
-async fn install_mod(window: tauri::Window, app: tauri::State<'_, App>, id: String) -> Res<Installed> {
+async fn install_mod(
+    window: tauri::Window,
+    app: tauri::State<'_, App>,
+    id: String,
+    tag: Option<String>,
+) -> Res<Installed> {
     {
         let mut busy = app.busy.lock().unwrap();
         if busy.contains(&id) {
@@ -149,7 +174,17 @@ async fn install_mod(window: tauri::Window, app: tauri::State<'_, App>, id: Stri
     }
     step(0, 0, 0);
     let channel = status::channel_for(&game, &app.state.lock().unwrap());
-    let release = latest(app.clone(), id.clone(), Some(channel.clone())).await?;
+    // A tag is an older release of the same channel (going back); none is the newest.
+    let release = match tag {
+        None => latest(app.clone(), id.clone(), Some(channel.clone())).await?,
+        Some(tag) => {
+            let (ch, list) = channel_releases(&app, &id, Some(channel.clone())).await?;
+            releases::candidates(&ch, &list)
+                .into_iter()
+                .find(|r| r.tag == tag)
+                .ok_or_else(|| format!("{tag} is not a {} release on GitHub (any more)", ch.label))?
+        }
+    };
     let want = install::expected_sha256(&app.http, &release).await.map_err(|e| e.to_string())?;
     let zip = app.data.join("downloads").join(&release.asset);
     let have = zip.is_file() && install::sha256_file(&zip).map(|h| h == want).unwrap_or(false);
@@ -616,8 +651,14 @@ fn logs_view(app: tauri::State<App>) -> LogsView {
 async fn make_log_bundle(app: tauri::State<'_, App>, ids: Vec<String>) -> Res<Option<logs::Bundle>> {
     let sets = game_logs(&app, &ids);
     let data = app.data.clone();
+    let targets = app.catalog.lock().unwrap().network.for_game(match ids.as_slice() {
+        [one] => Some(one.as_str()),
+        _ => None,
+    });
     tauri::async_runtime::spawn_blocking(move || {
-        let base = pccheck::pc();
+        let net = std::thread::spawn(move || pccheck::net::measure(&targets));
+        let mut base = pccheck::pc();
+        base.connection = net.join().ok();
         let refs: Vec<logs::GameLogs> = sets
             .iter()
             .map(|(g, info, files, found, dir)| logs::GameLogs {
@@ -642,6 +683,60 @@ struct PcCheckView {
     undo: Vec<pccheck::fix::Applied>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Crash {
+    id: String,
+    name: String,
+    /// When the crash dump was written (Unix seconds).
+    at: u64,
+}
+
+/// Games whose newest crash dump is newer than the last one the player was asked about, and that are
+/// not running now. The first look at a game only remembers its newest dump: old crashes are not asked.
+fn new_crashes(app: &App) -> Vec<Crash> {
+    let installed: Vec<String> = app.state.lock().unwrap().mods.keys().cloned().collect();
+    if installed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut first_look = Vec::new();
+    for (g, _, files, _, _) in game_logs(app, &installed) {
+        let Some((_, at)) = logs::newest_dump(&files) else { continue };
+        match app.state.lock().unwrap().crash_seen.get(&g.id) {
+            None => first_look.push((g.id.clone(), at)),
+            Some(seen) if at > *seen && running_for(app, Some(&g.id)).is_empty() => {
+                out.push(Crash { id: g.id.clone(), name: g.name.clone(), at });
+            }
+            _ => {}
+        }
+    }
+    if !first_look.is_empty() {
+        let mut s = app.state.lock().unwrap();
+        s.crash_seen.extend(first_look);
+        let snapshot = s.clone();
+        drop(s);
+        let _ = app.save(&snapshot);
+    }
+    out
+}
+
+#[tauri::command]
+async fn crash_check(app: tauri::State<'_, App>) -> Res<Vec<Crash>> {
+    Ok(new_crashes(&app))
+}
+
+/// The player answered about this crash (sent or not now): do not ask again for it.
+#[tauri::command]
+fn crash_ack(app: tauri::State<App>, id: String, at: u64) -> Res<()> {
+    let mut s = app.state.lock().unwrap();
+    let seen = s.crash_seen.entry(id).or_default();
+    *seen = (*seen).max(at);
+    let snapshot = s.clone();
+    drop(s);
+    app.save(&snapshot)
+}
+
 /// The PC check for one game (or the PC alone), to show before anything is sent.
 #[tauri::command]
 async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheckView> {
@@ -650,10 +745,13 @@ async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheck
         None => Vec::new(),
     };
     let data = app.data.clone();
+    let targets = app.catalog.lock().unwrap().network.for_game(id.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
+        let net = std::thread::spawn(move || pccheck::net::measure(&targets));
         let game = sets.first().map(|(g, _, _, found, dir)| (g, found.as_ref(), dir.as_deref()));
-        let facts = pccheck::with_game(&pccheck::pc(), game);
+        let mut facts = pccheck::with_game(&pccheck::pc(), game);
+        facts.connection = net.join().ok();
         let findings = pccheck::findings(&facts);
         let text = pccheck::render(&facts, &findings, started.elapsed());
         let undo = pccheck::fix::applied(&data).into_iter().filter(|a| a.game.is_none() || a.game == id).collect();
@@ -881,12 +979,78 @@ async fn launcher_update_install(window: tauri::Window, app: tauri::AppHandle) -
     app.restart();
 }
 
+fn keep_in_tray(state: &State) -> bool {
+    cfg!(windows) && state.keep_in_tray.unwrap_or(true)
+}
+
+#[tauri::command]
+fn set_keep_in_tray(app: tauri::State<App>, on: bool) -> Res<()> {
+    let mut s = app.state.lock().unwrap();
+    s.keep_in_tray = Some(on);
+    let snapshot = s.clone();
+    drop(s);
+    app.save(&snapshot)
+}
+
+/// Shows the window, making it again when it was closed to the tray.
+#[cfg(windows)]
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    if let Some(cfg) = app.config().app.windows.first().cloned() {
+        match tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
+            Ok(w) => {
+                let _ = w.set_focus();
+            }
+            Err(e) => eprintln!("window: {e}"),
+        }
+    }
+}
+
+/// The tray icon: Open and Quit. Closing the window destroys it and its WebView2 (the memory); the
+/// launcher keeps running here.
+#[cfg(windows)]
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Open Ember Games Launcher", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut t = TrayIconBuilder::with_id("main")
+        .tooltip("Ember Games Launcher")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|t, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show_main(t.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        t = t.icon(icon.clone());
+    }
+    t.build(app)?;
+    Ok(())
+}
+
 fn main() {
     let data = install::data_dir();
     let _ = std::fs::create_dir_all(&data);
     let state = State::load(&data.join("state.json"));
     let http = install::client();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must come first: a second start only shows the running launcher and exits.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -899,6 +1063,23 @@ fn main() {
             busy: Mutex::new(Vec::new()),
         })
         .setup(move |app| {
+            #[cfg(windows)]
+            if let Err(e) = tray(app) {
+                eprintln!("tray: {e}");
+            }
+            // A game that crashed while the window was closed to the tray brings the window back, where
+            // the page asks whether to send the logs.
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    if handle.get_webview_window("main").is_none() && !new_crashes(&handle.state::<App>()).is_empty() {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || show_main(&h));
+                    }
+                });
+            }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let (c, source) = load_catalog(&http, &data).await;
@@ -912,6 +1093,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             overview,
             latest,
+            previous_release,
             set_channel,
             set_folder,
             install_mod,
@@ -936,8 +1118,19 @@ fn main() {
             open_folder,
             open_release_page,
             launcher_update_check,
-            launcher_update_install
+            launcher_update_install,
+            set_keep_in_tray,
+            crash_check,
+            crash_ack
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the Ember Games Launcher");
+        .build(tauri::generate_context!())
+        .expect("error while starting the Ember Games Launcher")
+        .run(|handle, event| {
+            // The last window closed: stay in the tray when that is on. Quit (exit code set) always quits.
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                if keep_in_tray(&handle.state::<App>().state.lock().unwrap()) && handle.tray_by_id("main").is_some() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
