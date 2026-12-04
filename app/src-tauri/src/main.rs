@@ -651,7 +651,7 @@ fn logs_view(app: tauri::State<App>) -> LogsView {
 async fn make_log_bundle(app: tauri::State<'_, App>, ids: Vec<String>) -> Res<Option<logs::Bundle>> {
     let sets = game_logs(&app, &ids);
     let data = app.data.clone();
-    let targets = app.catalog.lock().unwrap().network.for_game(match ids.as_slice() {
+    let targets = net_targets(&app).for_game(match ids.as_slice() {
         [one] => Some(one.as_str()),
         _ => None,
     });
@@ -739,6 +739,16 @@ fn crash_ack(app: tauri::State<App>, id: String, at: u64) -> Res<()> {
     app.save(&snapshot)
 }
 
+/// The servers to measure: the catalog's, or the built-in list when the catalog fetched is older.
+fn net_targets(app: &App) -> pccheck::net::Targets {
+    let t = app.catalog.lock().unwrap().network.clone();
+    if t.is_empty() {
+        Catalog::bundled().network
+    } else {
+        t
+    }
+}
+
 fn ember_file(app: &App, id: &str) -> Res<PathBuf> {
     if !egl_core::embercfg::supported(id) {
         return Err("the launcher cannot change this mod's settings yet".into());
@@ -777,7 +787,7 @@ async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheck
         None => Vec::new(),
     };
     let data = app.data.clone();
-    let targets = app.catalog.lock().unwrap().network.for_game(id.as_deref());
+    let targets = net_targets(&app).for_game(id.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let net = std::thread::spawn(move || pccheck::net::measure(&targets));

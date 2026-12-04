@@ -205,7 +205,7 @@ pub fn render(f: &Facts, found: &[Finding], took: std::time::Duration) -> String
         },
     );
 
-    if let Some(c) = &f.connection {
+    if let Some(c) = f.connection.as_ref().filter(|c| !c.relays.is_empty() || !c.services.is_empty()) {
         section(&mut s, "CONNECTION TO THE MODS' SERVERS");
         let ms = |v: Option<f64>| v.map(|x| format!("{x:.0} ms")).unwrap_or_else(|| "-".into());
         for r in &c.relays {
