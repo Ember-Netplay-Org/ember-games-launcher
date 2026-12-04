@@ -10,8 +10,13 @@ One app for the Ember netplay mods on Windows and Linux (Steam Deck included):
 - adds a mod to Steam as its own entry, with its artwork, so it starts from Big Picture and Game Mode;
 - starts the mod through the mod's own launcher;
 - zips the mods' logs per game or for all games, with only what is new since the last bundle that was sent.
-- checks the PC for the known causes of lag, a stretched picture, crashes and connection trouble, and adds that
-  PC check to every log bundle (docs/PC_CHECK.md);
+- checks the PC for the known causes of lag, a stretched picture, crashes and connection trouble (ping, loss and
+  jitter to the mods' relays), fixes what it can itself with an Undo, and adds that PC check to every log bundle
+  (docs/PC_CHECK.md);
+- asks once after a game crashed whether to send its logs;
+- goes back to the release before the installed one (Game options, Previous version);
+- changes SF4 Ember's own settings while the game is closed (Game options, Ember settings);
+- Windows: closing the window keeps it in the tray, where it uses almost no memory (Settings turns that off);
 
 It sits on top of each mod: the mods keep their own launchers and updaters.
 
