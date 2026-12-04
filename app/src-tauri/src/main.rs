@@ -737,6 +737,36 @@ fn crash_ack(app: tauri::State<App>, id: String, at: u64) -> Res<()> {
     app.save(&snapshot)
 }
 
+fn ember_file(app: &App, id: &str) -> Res<PathBuf> {
+    if !egl_core::embercfg::supported(id) {
+        return Err("the launcher cannot change this mod's settings yet".into());
+    }
+    let (_, found) = app.located(id)?;
+    egl_core::embercfg::file_for(Some(&found)).ok_or_else(|| "Ember's settings folder was not found".into())
+}
+
+#[tauri::command]
+fn ember_settings(app: tauri::State<App>, id: String) -> Res<Vec<egl_core::embercfg::Row>> {
+    egl_core::embercfg::read(&ember_file(&app, &id)?)
+}
+
+/// One Ember setting, only with the game closed: Ember writes all of them back when it saves.
+#[tauri::command]
+fn ember_setting_set(
+    app: tauri::State<App>,
+    id: String,
+    key: String,
+    value: serde_json::Value,
+) -> Res<Vec<egl_core::embercfg::Row>> {
+    let running = running_for(&app, Some(&id));
+    if !running.is_empty() {
+        return Err(format!("Close {} first: Ember writes its settings back while it runs.", running.join(", ")));
+    }
+    let file = ember_file(&app, &id)?;
+    egl_core::embercfg::write(&file, &key, &value)?;
+    egl_core::embercfg::read(&file)
+}
+
 /// The PC check for one game (or the PC alone), to show before anything is sent.
 #[tauri::command]
 async fn pc_check(app: tauri::State<'_, App>, id: Option<String>) -> Res<PcCheckView> {
@@ -1121,7 +1151,9 @@ fn main() {
             launcher_update_install,
             set_keep_in_tray,
             crash_check,
-            crash_ack
+            crash_ack,
+            ember_settings,
+            ember_setting_set
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the Ember Games Launcher")

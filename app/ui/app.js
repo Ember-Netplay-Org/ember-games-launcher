@@ -317,9 +317,58 @@ function options(id) {
       <button class="btn" data-do-dialog="find">Change game folder</button>
       ${g.installed ? `<button class="btn" data-bundle="${esc(id)}">Zip new logs</button>` : ""}
       ${g.installed && !g.installed.adopted ? `<button class="btn" data-back="${esc(id)}">Previous version…</button>` : ""}
+      ${g.installed && id === "usf4" ? `<button class="btn" data-ecfg-open="${esc(id)}">Ember settings…</button>` : ""}
       ${g.installed ? `<button class="btn ghost" data-uninstall="${esc(id)}">${g.installed.adopted ? "Stop managing" : "Uninstall mod"}</button>` : ""}
     </div>
     <div class="buttons"><button class="btn" data-close>Back</button></div>`);
+}
+
+// Ember's own settings, changed while the game is closed. Rows come from the launcher (embercfg.rs).
+let ecfg = { id: null, rows: [] };
+function ecfgValue(r, v) {
+  const k = r.kind;
+  if (k.type === "toggle") return v ? "On" : "Off";
+  if (k.type === "choice") return (k.options.find((o) => o[0] === v) || [v, String(v)])[1];
+  if (k.type === "number") return k.unit === "x" ? Number(v).toFixed(2) + "x" : v + k.unit;
+  return String(v);
+}
+function ecfgControls(r) {
+  const k = r.kind, key = esc(r.key);
+  const btn = (val, text, dir, off) => `<button class="link" data-ecfg="${key}" data-ecfgdir="${dir}" data-ecfgval='${esc(JSON.stringify(val))}'${off ? " disabled" : ""}>${text}</button>`;
+  if (k.type === "toggle") return btn(!r.value, r.value ? "Turn off" : "Turn on", "t");
+  if (k.type === "text") return `<input class="ecfg-name" maxlength="31" value="${esc(r.value)}" aria-label="${esc(r.label)}"><button class="link" data-ecfg-name="${key}">Save</button>`;
+  let prev, next;
+  if (k.type === "choice") {
+    const i = k.options.findIndex((o) => o[0] === r.value);
+    prev = i > 0 ? k.options[i - 1][0] : null;
+    next = i >= 0 && i < k.options.length - 1 ? k.options[i + 1][0] : null;
+  } else {
+    prev = r.value - k.step >= k.min - 1e-9 ? r.value - k.step : null;
+    next = r.value + k.step <= k.max + 1e-9 ? r.value + k.step : null;
+  }
+  return btn(prev, "‹", "p", prev === null) + btn(next, "›", "n", next === null);
+}
+function ecfgRender(focusKey, focusDir) {
+  const g = ov.games.find((g) => g.id === ecfg.id);
+  let group = "";
+  const rows = ecfg.rows.map((r) => {
+    const head = r.group !== group ? `<div class="row ecfg-group"><span class="k">${esc((group = r.group))}</span></div>` : "";
+    return head + `<div class="row" title="${esc(r.help)}"><span class="k">${esc(r.label)}</span>${r.kind.type === "text" ? "" : `<span class="v">${esc(ecfgValue(r, r.value))}</span>`}${ecfgControls(r)}</div>`;
+  }).join("");
+  openDialog(`<span class="eyebrow">${esc(g.name)}</span><h1>Ember settings</h1><div class="rule"></div>
+    <p class="muted">The same settings as in the game's Ember menu. Change them with the game closed; they apply the next time it starts.</p>
+    <div class="rows ecfg">${rows}</div>
+    <div class="buttons"><button class="btn" data-close data-primary>Done</button></div>`);
+  const f = focusKey && document.querySelector(`[data-ecfg="${CSS.escape(focusKey)}"][data-ecfgdir="${focusDir}"]:not(:disabled)`);
+  if (f) f.focus();
+}
+async function ecfgOpen(id) {
+  try { ecfg = { id, rows: await invoke("ember_settings", { id }) }; } catch (e) { return toast(errText(e)); }
+  ecfgRender();
+}
+async function ecfgSet(key, value, dir) {
+  try { ecfg.rows = await invoke("ember_setting_set", { id: ecfg.id, key, value }); } catch (e) { return toast(errText(e)); }
+  ecfgRender(key, dir);
 }
 
 // Back to the release before the installed one, same channel: for an update that broke something.
@@ -648,6 +697,9 @@ document.addEventListener("click", async (ev) => {
   if (d.folderGlobal) return invoke("open_folder", { kind: d.folderGlobal }).catch((e) => toast(errText(e)));
   if (d.page) return invoke("open_release_page", { url: d.page }).catch((e) => toast(errText(e)));
   if (d.bundle) { closeDialog(); return bundle([d.bundle]); }
+  if (d.ecfgOpen) return ecfgOpen(d.ecfgOpen);
+  if (d.ecfg) return ecfgSet(d.ecfg, JSON.parse(d.ecfgval), d.ecfgdir);
+  if (d.ecfgName) return ecfgSet(d.ecfgName, t.previousElementSibling.value, "t");
   if (d.back) return goBack(d.back);
   if (d.backYes) { closeDialog(); return install(d.backYes, false, d.backtag); }
   if (d.crash) return crashAnswer(d.crashid, Number(d.crashat), d.crash === "send");

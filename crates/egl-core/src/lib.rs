@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod edition;
+pub mod embercfg;
 pub mod existing;
 pub mod install;
 pub mod launch;
