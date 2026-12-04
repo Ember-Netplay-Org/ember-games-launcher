@@ -123,6 +123,25 @@ async fn main() {
                 }
             }
         }
+        Some(cmd @ ("ember-settings" | "ember-set")) => {
+            // ember-settings <game> | ember-set <game> <key> <json value>
+            let id = std::env::args().nth(2).expect("game id");
+            let state = install::State::load(&install::data_dir().join("state.json"));
+            let g = catalog.game(&id).expect("unknown game");
+            let found = status::locate(g, &state, &steam::steam_roots());
+            let file = egl_core::embercfg::file_for(found.as_ref()).expect("no settings folder");
+            println!("{}", file.display());
+            if cmd == "ember-set" {
+                let key = std::env::args().nth(3).expect("key");
+                let value: serde_json::Value =
+                    serde_json::from_str(&std::env::args().nth(4).expect("value")).expect("json");
+                println!("{:?}", egl_core::embercfg::write(&file, &key, &value));
+            }
+            match egl_core::embercfg::read(&file) {
+                Ok(rows) => rows.iter().for_each(|r| println!("{:<28} {}", r.key, r.value)),
+                Err(e) => println!("{e}"),
+            }
+        }
         Some("scan") => {
             println!("steam roots: {:?}", steam::steam_roots());
             println!("steam running: {}", steam::steam_running());
