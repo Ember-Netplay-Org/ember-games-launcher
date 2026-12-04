@@ -5,7 +5,7 @@
 
 use egl_core::catalog::Catalog;
 use egl_core::install::{self, Installed, State};
-use egl_core::{edition, existing, launch, logs, package, pccheck, releases, shortcuts, status, steam};
+use egl_core::{decklayout, edition, existing, launch, logs, package, pccheck, releases, shortcuts, status, steam};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -61,6 +61,10 @@ struct Overview {
     reports_configured: bool,
     /// Windows only: closing the window keeps the launcher in the tray.
     keep_in_tray: Option<bool>,
+    /// Steam Deck only: the games whose back buttons have Ember's layout.
+    deck_layout: Option<Vec<String>>,
+    /// Steam's Game Mode: restarting Steam closes the launcher too.
+    game_mode: bool,
     games: Vec<status::GameStatus>,
 }
 
@@ -75,6 +79,11 @@ fn overview(app: tauri::State<App>) -> Overview {
         catalog_source: app.catalog_source.lock().unwrap().clone(),
         reports_configured: catalog.reports.url.is_some(),
         keep_in_tray: cfg!(windows).then(|| keep_in_tray(&state)),
+        deck_layout: (!cfg!(windows) && decklayout::on_deck()).then(|| {
+            let on = steam::steam_roots().first().map(|r| decklayout::status(r)).unwrap_or_default();
+            deck_games(&catalog, &state).into_iter().filter(|(_, a)| on.contains(a)).map(|(id, _)| id).collect()
+        }),
+        game_mode: !cfg!(windows) && decklayout::game_mode(),
         games: status::scan(&catalog, &state, &app.data),
     }
 }
@@ -498,6 +507,38 @@ fn with_steam_closed<T>(restart: bool, edit: impl FnOnce(&Path) -> Result<T, Str
         steam::start_steam(&root);
     }
     out
+}
+
+/// The Ember games found on this PC, with their Steam appid.
+fn deck_games(catalog: &Catalog, state: &State) -> Vec<(String, u32)> {
+    let roots = steam::steam_roots();
+    catalog.games.iter().filter_map(|g| status::locate(g, state, &roots).map(|f| (g.id.clone(), f.appid))).collect()
+}
+
+/// Steam Deck: Ember's back-button layout for every Ember game found (`on`), or removed. Steam
+/// reads it only when it starts, so a running Steam is restarted after; in Game Mode the session
+/// starts it again, and the launcher closes with it.
+#[tauri::command]
+async fn deck_layout(app: tauri::State<'_, App>, on: bool) -> Res<usize> {
+    let ids: Vec<u32> = {
+        let catalog = app.catalog.lock().unwrap().clone();
+        let state = app.state.lock().unwrap().clone();
+        deck_games(&catalog, &state).into_iter().map(|(_, a)| a).collect()
+    };
+    let root = steam::steam_roots().into_iter().next().ok_or("Steam was not found")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let n = if on { decklayout::set(&root, &ids)? } else { decklayout::remove(&root).map(|_| 1)? };
+        if n > 0 && steam::steam_running() {
+            if decklayout::game_mode() {
+                let _ = std::process::Command::new("steam").arg("-shutdown").spawn();
+            } else if steam::shutdown_steam(&root, std::time::Duration::from_secs(30)) {
+                steam::start_steam(&root);
+            }
+        }
+        Ok(n)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Linux: puts the wrapper in front of the game's launch option.
@@ -1162,6 +1203,7 @@ fn main() {
             launcher_update_check,
             launcher_update_install,
             set_keep_in_tray,
+            deck_layout,
             crash_check,
             crash_ack,
             ember_settings,

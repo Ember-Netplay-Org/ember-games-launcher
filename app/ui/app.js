@@ -641,8 +641,39 @@ function renderSettings() {
     ...(ov.keepInTray == null ? [] : [row("Closing the window",
       ov.keepInTray ? "Keeps the launcher in the tray (it uses almost no memory there)" : "Quits the launcher",
       ov.keepInTray ? "Quit instead" : "Keep in the tray", `data-tray="${ov.keepInTray ? "off" : "on"}"`)]),
+    ...(ov.deckLayout == null ? [] : [row("Steam Deck back buttons",
+      ov.deckLayout.length
+        ? "L4 = LB, L5 = LT, R4 = RB, R5 = RT in " + ov.deckLayout.map((id) => ov.games.find((g) => g.id === id)?.name || id).join(", ")
+        : "Not set: L4, L5, R4 and R5 do nothing in Steam's default layout",
+      ov.deckLayout.length ? "Remove…" : "Set up…", `data-deck="${ov.deckLayout.length ? "off" : "on"}"`)]),
     row("Version", "Ember Games Launcher " + (appVersion || "")),
   ].join("");
+}
+
+// Steam Deck: Ember's back-button layout in Steam, for every Ember game found.
+function deckLayout(on) {
+  openDialog(`<span class="eyebrow">Steam Deck</span><h1>${on ? "Set up the back buttons" : "Remove the back buttons"}</h1><div class="rule"></div>
+    ${on
+      ? `<p class="muted">Steam's Gamepad layout with the back buttons added: L4 = LB, L5 = LT, R4 = RB, R5 = RT. In USF4's default buttons that is 3P, 3K, HP and HK; change what the buttons do in each game's own button settings.</p>
+         <p class="muted">It is set for each Ember game found, except games where you already picked a layout in Steam. You can change it any time in Steam: the game → Controller settings.</p>`
+      : `<p class="muted">The games go back to Steam's default layout. Layouts you picked yourself are not touched.</p>`}
+    ${ov.steamRunning ? `<div class="note warn">Steam reads controller layouts when it starts, so it restarts after this.${ov.gameMode ? " In Game Mode the launcher closes with it; start it again from your library." : ""}</div>` : ""}
+    <div class="buttons"><button class="btn" data-close>Not now</button>
+    <button class="btn primary" data-primary data-deckyes="${on ? "on" : "off"}">${ov.steamRunning ? "Restart Steam and " + (on ? "set up" : "remove") : on ? "Set up" : "Remove"}</button></div>`);
+}
+
+async function deckLayoutDo(on) {
+  $("#dialog .buttons").innerHTML = `<span class="muted">Working… Steam closes and opens again.</span>`;
+  try {
+    const n = await invoke("deck_layout", { on });
+    closeDialog();
+    toast(on ? (n ? "Back buttons set." : "Every game already had a layout you picked; nothing changed.") : "Back buttons removed.");
+  } catch (e) {
+    closeDialog();
+    toast(errText(e));
+  }
+  await refresh();
+  renderSettings();
 }
 
 // ---- tabs and input ----
@@ -694,6 +725,8 @@ document.addEventListener("click", async (ev) => {
     await refresh();
     return renderSettings();
   }
+  if (d.deck) return deckLayout(d.deck === "on");
+  if (d.deckyes) return deckLayoutDo(d.deckyes === "on");
   if (d.folderGlobal) return invoke("open_folder", { kind: d.folderGlobal }).catch((e) => toast(errText(e)));
   if (d.page) return invoke("open_release_page", { url: d.page }).catch((e) => toast(errText(e)));
   if (d.bundle) { closeDialog(); return bundle([d.bundle]); }
