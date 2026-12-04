@@ -77,7 +77,22 @@ pub struct Connection {
     pub services: Vec<Service>,
 }
 
+impl Connection {
+    /// No server name could be looked up at all: no network yet (just woke from sleep) or offline.
+    pub fn no_network(&self) -> bool {
+        let dns = |e: &Option<String>| e.as_deref().is_some_and(|e| e.starts_with(NOT_FOUND));
+        !(self.relays.is_empty() && self.services.is_empty())
+            && self.relays.iter().all(|r| dns(&r.error))
+            && self.services.iter().all(|s| dns(&s.error))
+    }
+}
+
 const PROBES: u16 = 20;
+const NOT_FOUND: &str = "name not found";
+/// Tries when no name resolves at all, and the wait before the next: the network may still be
+/// coming back after sleep.
+const TRIES: u32 = 3;
+const RETRY_AFTER: Duration = Duration::from_secs(3);
 const GAP: Duration = Duration::from_millis(100);
 const WAIT: Duration = Duration::from_millis(1200);
 
@@ -105,8 +120,8 @@ pub fn answer_seq(b: &[u8], tag: [u8; 6]) -> Option<u16> {
 }
 
 fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
-    let all: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|e| format!("name not found ({e})"))?.collect();
-    all.iter().find(|a| a.is_ipv4()).or(all.first()).copied().ok_or_else(|| "name not found".into())
+    let all: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|e| format!("{NOT_FOUND} ({e})"))?.collect();
+    all.iter().find(|a| a.is_ipv4()).or(all.first()).copied().ok_or_else(|| NOT_FOUND.into())
 }
 
 fn tag() -> [u8; 6] {
@@ -199,8 +214,21 @@ fn service(t: &Target) -> Service {
     s
 }
 
-/// Measures every target at once (about 3 seconds).
+/// Measures every target at once (about 3 seconds). When no name resolves at all it waits and
+/// tries again, up to `TRIES` times, so a check right after waking from sleep is not all failures.
 pub fn measure(t: &Targets) -> Connection {
+    let mut c = measure_once(t);
+    for _ in 1..TRIES {
+        if !c.no_network() {
+            break;
+        }
+        std::thread::sleep(RETRY_AFTER);
+        c = measure_once(t);
+    }
+    c
+}
+
+fn measure_once(t: &Targets) -> Connection {
     std::thread::scope(|sc| {
         let relays: Vec<_> = t.relays.iter().map(|x| sc.spawn(move || relay(x))).collect();
         let services: Vec<_> = t.services.iter().map(|x| sc.spawn(move || service(x))).collect();
@@ -230,6 +258,21 @@ mod tests {
         assert_eq!(answer_seq(&vn, [9; 6]), None, "another probe's answer");
         vn[4] = 1;
         assert_eq!(answer_seq(&vn, tag), None, "not a version negotiation");
+    }
+
+    #[test]
+    fn no_network_only_when_no_name_resolves() {
+        let gone = || Some(format!("{NOT_FOUND} (temporary failure)"));
+        let mut c = Connection {
+            relays: vec![Relay { error: gone(), ..Default::default() }],
+            services: vec![Service { error: gone(), ..Default::default() }],
+        };
+        assert!(c.no_network());
+        c.services[0] = Service { ms: Some(20.0), ..Default::default() };
+        assert!(!c.no_network(), "one server reached");
+        c.services[0] = Service { error: Some("timed out".into()), ..Default::default() };
+        assert!(!c.no_network(), "a timeout is not a missing network");
+        assert!(!Connection::default().no_network(), "nothing to measure");
     }
 
     #[test]

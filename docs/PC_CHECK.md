@@ -41,7 +41,9 @@ Measured with every PC check and log bundle, about 3 seconds, against the server
 
 Rules: no relay answers over UDP while a service answers over TCP = UDP blocked (firewall, VPN, router); nothing
 answers = no connection; loss to the best relay from 5% (Check) or 10% (Problem); jitter from 15 ms; a room service
-that does not answer. The report lists each server with its numbers, never an address.
+that does not answer. When no server name can be looked up at all (no network yet, as right after waking from
+sleep), it waits 3 seconds and measures again, up to 3 times; if the names still do not resolve, the report says
+there was no network instead of listing every server as down. The report lists each server with its numbers, never an address.
 
 ## Never collected
 
