@@ -142,6 +142,21 @@ async fn main() {
                 Err(e) => println!("{e}"),
             }
         }
+        Some("running") => {
+            // running <exe>...: which of these exe names run now, and how long the look took.
+            let names: Vec<String> = std::env::args().skip(2).collect();
+            let t = std::time::Instant::now();
+            let found = steam::running(&names);
+            println!("{found:?} in {} ms; steam running: {}", t.elapsed().as_millis(), steam::steam_running());
+        }
+        Some("launch-option") => {
+            // launch-option <appid> on|off: Ember's wrapper in front of the game's launch option, or out (Steam closed).
+            let appid: u32 = std::env::args().nth(2).expect("appid").parse().expect("appid");
+            let on = std::env::args().nth(3).as_deref() == Some("on");
+            let root = steam::steam_roots().into_iter().next().expect("Steam not found");
+            let wrapper = install::data_dir().join("steam-wrapper.sh");
+            println!("{:?}", egl_core::launch::set_launch_option(&root, appid, &wrapper, on));
+        }
         Some("deck-layout") => {
             // deck-layout [template <valve file> | set | remove]: status without an argument.
             if std::env::args().nth(2).as_deref() == Some("template") {
