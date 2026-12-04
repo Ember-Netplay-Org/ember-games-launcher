@@ -8,6 +8,7 @@
 //! Wi-Fi names, Steam account IDs, paths in the user folder.
 
 mod files;
+pub mod fix;
 mod render;
 mod rules;
 mod usf4;
@@ -223,6 +224,9 @@ pub struct Finding {
     pub area: &'static str,
     pub text: String,
     pub fix: String,
+    /// A fix the launcher can make itself (`fix::apply`), when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 /// The PC's own facts (no game).

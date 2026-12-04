@@ -6,7 +6,7 @@ struct Out(Vec<Finding>);
 
 impl Out {
     fn add(&mut self, level: Level, area: &'static str, text: impl Into<String>, fix: impl Into<String>) {
-        self.0.push(Finding { level, area, text: text.into(), fix: fix.into() });
+        self.0.push(Finding { level, area, text: text.into(), fix: fix.into(), action: None });
     }
     fn problem(&mut self, area: &'static str, text: impl Into<String>, fix: impl Into<String>) {
         self.add(Level::Problem, area, text, fix);
@@ -16,6 +16,12 @@ impl Out {
     }
     fn ok(&mut self, area: &'static str, text: impl Into<String>) {
         self.add(Level::Ok, area, text, "");
+    }
+    /// The launcher can fix the finding just added (`fix::apply(id)`).
+    fn act(&mut self, id: impl Into<String>) {
+        if let Some(last) = self.0.last_mut() {
+            last.action = Some(id.into());
+        }
     }
 }
 
@@ -137,12 +143,18 @@ fn graphics(f: &Facts, o: &mut Out) {
             "Xbox Game Bar records in the background.",
             "Settings > Gaming > Captures > turn off \"Record what happened\": it records the game all the time.",
         );
+        if cfg!(windows) {
+            o.act("gamebar-history-off");
+        }
     } else if gr.game_bar_capture == Some(true) {
         o.check(
             "Background",
             "Xbox Game Bar capture is on.",
             "If you never record with it: Settings > Gaming > Captures > turn it off.",
         );
+        if cfg!(windows) {
+            o.act("gamebar-capture-off");
+        }
     }
     if gr.gpu_preference == Some(1) && f.gpus.len() > 1 {
         o.problem(
@@ -150,6 +162,9 @@ fn graphics(f: &Facts, o: &mut Out) {
             "Windows is set to run the game on the power-saving graphics.",
             "Settings > Display > Graphics > the game > High performance.",
         );
+        if cfg!(windows) {
+            o.act("gpu-high");
+        }
     }
 }
 
@@ -251,6 +266,9 @@ fn game(_f: &Facts, g: &super::GameFacts, o: &mut Out) {
     let flags: Vec<String> = g.compat_flags.iter().map(|s| s.to_uppercase()).collect();
     if flags.iter().any(|x| x == "RUNASADMIN") {
         o.problem("Game", format!("{} is set to run as administrator.", g.exe_name), "Untick \"Run this program as an administrator\" (right-click the exe > Properties > Compatibility): Steam and Ember then cannot talk to the game.");
+        if cfg!(windows) {
+            o.act("no-admin");
+        }
     }
     if let Some(mode) = flags.iter().find(|x| x.starts_with("WIN") || x.starts_with("VISTA")) {
         o.check(
@@ -271,8 +289,9 @@ fn game(_f: &Facts, g: &super::GameFacts, o: &mut Out) {
                 format!("{} in the game folder ({}).", x.name, x.note),
                 format!("Fine if on purpose. It can add lag, stutter or crashes: rename it to {}.off to test.", x.name),
             ),
-            _ => {}
+            _ => continue,
         }
+        o.act(format!("file-off:{}", x.name));
     }
     if !g.mod_missing.is_empty() {
         o.problem(
@@ -280,6 +299,7 @@ fn game(_f: &Facts, g: &super::GameFacts, o: &mut Out) {
             format!("Mod files are missing: {}.", g.mod_missing.join(", ")),
             "Your antivirus probably removed them: restore them from its quarantine, add the mod folder as an exclusion, then repair the mod in the launcher.",
         );
+        o.act("check-files");
     }
     if g.mod_read_only > 0 {
         o.problem(
@@ -287,6 +307,7 @@ fn game(_f: &Facts, g: &super::GameFacts, o: &mut Out) {
             format!("{} files in the mod folder are read-only.", g.mod_read_only),
             "Updates cannot replace them: right-click the mod folder > Properties > untick Read-only > Apply to all.",
         );
+        o.act("mod-writable");
     }
 }
 
@@ -312,15 +333,19 @@ fn usf4(f: &Facts, g: &super::GameFacts, u: &Usf4Facts, main: Option<&Monitor>, 
     }
     match c.get("FRAMERATE").map(String::as_str) {
         Some("FIXED") => o.ok("Game settings", "Frame rate is FIXED."),
-        Some(v) => o.problem(
-            "Game settings",
-            format!("Frame rate is {v}, not FIXED."),
-            "In the game: Options > Display > Frame rate: FIXED. Matches desync without it.",
-        ),
+        Some(v) => {
+            o.problem(
+                "Game settings",
+                format!("Frame rate is {v}, not FIXED."),
+                "In the game: Options > Display > Frame rate: FIXED. Matches desync without it.",
+            );
+            o.act("frame-rate-fixed");
+        }
         None => {}
     }
     if c.get("STAGEQUALITY").is_some_and(|v| v == "LOW") {
         o.problem("Game settings", "Stage Detail is LOW.", "Set Stage Detail to HIGH in the game's graphics options: LOW draws black or grey stages and has been seen with freezes.");
+        o.act("stage-high");
     }
     if c.get("MSAA").is_some_and(|v| v != "NONE" && v != "OFF") {
         o.check(
@@ -328,6 +353,7 @@ fn usf4(f: &Facts, g: &super::GameFacts, u: &Usf4Facts, main: Option<&Monitor>, 
             format!("Anti-aliasing (MSAA) is {}.", c["MSAA"]),
             "Set MSAA to NONE: rollback redraws frames and each MSAA step adds about 8 ms.",
         );
+        o.act("msaa-none");
     }
     if c.get("VSYNC").is_some_and(|v| v == "ON") {
         o.check(
@@ -344,6 +370,9 @@ fn usf4(f: &Facts, g: &super::GameFacts, u: &Usf4Facts, main: Option<&Monitor>, 
             "The game runs in Full Screen with Windows' fullscreen optimizations on.",
             "Windows then composes the picture, which measured about a frame slower. Tick \"Disable fullscreen optimizations\" for SSFIV.exe (Properties > Compatibility), or play windowed / with Ember Borderless.",
         );
+        if cfg!(windows) {
+            o.act("fso-off");
+        }
     }
     if let (true, false, Some(m)) = (fullscreen, fit, main) {
         let game_hz: Option<u32> = c.get("REFRESHRATE").and_then(|v| v.trim_end_matches("HZ").trim().parse().ok());
@@ -379,12 +408,14 @@ fn usf4(f: &Facts, g: &super::GameFacts, u: &Usf4Facts, main: Option<&Monitor>, 
             "The game's rendering thread is ON and Ember's Faster display is off.",
             "Turn on Faster display in Ember's settings: it turns the rendering thread off and removes a frame of lag.",
         );
+        o.act("faster-display");
     } else if e("fasterDisplay") == Some("false") {
         o.check(
             "Ember",
             "Ember's Faster display is off.",
             "Turn it on in Ember's settings (one frame less), unless the game then drops below 60 fps.",
         );
+        o.act("faster-display");
     }
     // Late frames in the newest session, minutes with a loading screen left out.
     if let Some(s) = u.sessions.last() {
@@ -476,6 +507,25 @@ mod tests {
         assert!(!all.contains("stretches"), "{all}");
         assert!(!all.contains("switches the monitor"), "fit keeps the monitor's mode: {all}");
         assert!(texts(&v, Level::Ok).iter().any(|t| t.contains("centred")));
+    }
+
+    #[test]
+    fn fixable_findings_carry_their_fix() {
+        let mut f = ultrawide_release_build();
+        let g = f.game.as_mut().unwrap();
+        g.mod_read_only = 3;
+        let u = g.usf4.as_mut().unwrap();
+        u.config.insert("FRAMERATE".into(), "VARIABLE".into());
+        u.config.insert("STAGEQUALITY".into(), "LOW".into());
+        u.config.insert("MSAA".into(), "4X".into());
+        let acts: Vec<String> = findings(&f).into_iter().filter_map(|x| x.action).collect();
+        for id in ["frame-rate-fixed", "stage-high", "msaa-none", "mod-writable"] {
+            assert!(acts.iter().any(|a| a == id), "{id} missing in {acts:?}");
+        }
+        assert!(
+            acts.iter().all(|a| super::super::fix::label(a) != *a || a == "check-files"),
+            "every fix has a label: {acts:?}"
+        );
     }
 
     #[test]

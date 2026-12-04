@@ -45,6 +45,31 @@ crashes), mod files quarantined, a d3d9.dll or ReShade in the game folder, run a
 network profile, a third-party antivirus. A refresh rate that is not a multiple of 60 and a VPN are notes, never
 problems.
 
+## Fix buttons
+
+A finding the launcher can change itself has a **Fix** button in the PC check dialog, and **Fix all** does every
+one of them. Each change is listed under "Changed by the launcher" with **Undo**. Code: `pccheck/fix.rs`.
+
+| Fix | What changes | Undo puts back |
+|---|---|---|
+| Frame rate FIXED, Stage Detail HIGH, MSAA NONE | that key in every config.ini copy the game may read | that key's old value (or takes it out) |
+| Faster display | `"fasterDisplay": true` in Ember's settings.json, by text | `false` |
+| Rename `<file>` to `<file>.off` | a hook DLL or 64-bit DLL in the game folder | the old name |
+| Disable fullscreen optimizations, stop running as administrator | the exe's Compatibility tab value in HKCU (`~ ... DISABLEDXMAXIMIZEDWINDOWEDMODE`, `RUNASADMIN` dropped) | the old value |
+| High-performance graphics | `GpuPreference=2;` for the exe (HKCU, Settings > Display > Graphics) | the old value |
+| Game Bar background recording / capture off | HKCU GameDVR `HistoricalCaptureEnabled` / `AppCaptureEnabled` = 0 | the old value |
+| Make mod files writable | clears read-only in the mod folder | nothing |
+| Check files (missing mod files) | runs the Library's Check files | - |
+
+- What a fix replaced is kept in `<data>/pc-fixes.json`; the first "before" is kept, so undo returns to the
+  player's own setting. Each undo restores only its own key, so undoing in any order gives the original back.
+- Changes to config.ini, settings.json and the game folder are refused while that game runs: the game writes
+  its settings when it closes, over the change.
+- Everything is the player's own: HKCU and their files. "Run as administrator" set for all users (HKLM) needs
+  administrator rights; the fix says so and changes only the player's own setting.
+- `egl-check pc-fixes <game>` lists the fixable findings and what can be undone; `pc-fix <game> <fix>` and
+  `pc-undo <game> <fix>` do the same as the buttons.
+
 ## Testing
 
 - `cargo test -p egl-core pccheck` (rules from real reports, parsers, the bundle and the upload contract).
