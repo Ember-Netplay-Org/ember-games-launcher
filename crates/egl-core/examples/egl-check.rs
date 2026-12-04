@@ -142,6 +142,30 @@ async fn main() {
                 Err(e) => println!("{e}"),
             }
         }
+        Some("deck-layout") => {
+            // deck-layout [template <valve file> | set | remove]: status without an argument.
+            if std::env::args().nth(2).as_deref() == Some("template") {
+                let valve = std::fs::read_to_string(std::env::args().nth(3).expect("valve template")).unwrap();
+                print!("{}", egl_core::decklayout::make_template(&valve).unwrap());
+                return;
+            }
+            let root = steam::steam_roots().into_iter().next().expect("Steam not found");
+            match std::env::args().nth(2).as_deref() {
+                Some("set") => {
+                    let state = install::State::load(&install::data_dir().join("state.json"));
+                    let ids: Vec<u32> = catalog
+                        .games
+                        .iter()
+                        .filter_map(|g| status::locate(g, &state, &steam::steam_roots()))
+                        .map(|f| f.appid)
+                        .collect();
+                    println!("set for {ids:?}: {:?}", egl_core::decklayout::set(&root, &ids));
+                }
+                Some("remove") => println!("remove: {:?}", egl_core::decklayout::remove(&root)),
+                _ => {}
+            }
+            println!("on for {:?}", egl_core::decklayout::status(&root));
+        }
         Some("scan") => {
             println!("steam roots: {:?}", steam::steam_roots());
             println!("steam running: {}", steam::steam_running());
