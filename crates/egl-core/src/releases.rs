@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn only_github_hosts() {
-        assert!(allowed_url("https://github.com/FRaccie/SFxT-Ember/releases/download/v1/x.zip"));
+        assert!(allowed_url("https://github.com/Ember-Netplay-Org/SFXT-Ember-Netplay/releases/download/v1/x.zip"));
         assert!(!allowed_url("http://github.com/x"));
         assert!(!allowed_url("https://github.com.evil.example/x"));
     }

@@ -292,7 +292,7 @@ mod tests {
         };
         check("usf4", "stable", "v1.6.1", "sf4-ember-netplay-1.6.1.zip");
         check("usf4", "nightly", "v1.6.1-nightly20261116", "sf4-ember-netplay-1.6.1-nightly20261116.zip");
-        check("sfxt", "beta", "v1.0.0-beta.12", "sfxt-ember-1.0.0-beta.12.zip");
+        check("sfxt", "beta", "v1.0.0-beta.16", "sfxt-ember-1.0.0-beta.16.zip");
         check(
             "umvc3",
             "nightly",
